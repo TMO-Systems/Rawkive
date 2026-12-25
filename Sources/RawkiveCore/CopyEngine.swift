@@ -24,6 +24,7 @@ public struct FileFailure: Sendable, Codable, Hashable {
 }
 
 public struct CopyResult: Sendable {
+    public init() {}
     public var copied = 0
     public var alreadyThere = 0
     public var copiedBytes: Int64 = 0

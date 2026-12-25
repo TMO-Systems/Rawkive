@@ -47,6 +47,8 @@ final class CardSession: Identifiable {
     @ObservationIgnored private var cancel = CancelToken()
 
     var isBusy: Bool { [.copying, .deleting, .comparing].contains(phase) }
+    /// Everything was copied earlier and nothing is to be deleted.
+    var nothingToDo: Bool { newFiles == 0 && contents?.files.isEmpty == false && job.skipKnown && !(job.deleteAfterCopy && !volume.readOnly) }
     var isChanged: Bool { model.profiles.first { $0.id == job.id } != job }
 
     init(volume: Volume, model: AppModel) {

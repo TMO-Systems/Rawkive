@@ -19,6 +19,7 @@ final class AppModel {
 
     @ObservationIgnored let store = Store.standard
     @ObservationIgnored var showWindow: () -> Void = {}
+    @ObservationIgnored var showPanel: (CardSession) -> Void = { _ in }
 
     init() {
         settings = store.load(AppSettings.self, "settings") ?? AppSettings()
@@ -82,12 +83,13 @@ final class AppModel {
             guard live, session.phase == .ready else { return }
             switch settings.insertAction {
             case .nothing: break
+            case .panel: showPanel(session)
             case .window: showWindow()
             case .notification:
                 notify(title: volume.name, text: L("\(session.newFiles) new files, \(bytes(session.newBytes))", "\(session.newFiles) neue Dateien, \(bytes(session.newBytes))"), always: true)
             case .copy:
                 // Deleting always needs a click.
-                if session.job.deleteAfterCopy || session.preview.problem != nil { showWindow() } else { await session.copy() }
+                if session.job.deleteAfterCopy || session.preview.problem != nil { showPanel(session) } else { await session.copy() }
             }
         }
     }

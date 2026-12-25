@@ -100,11 +100,16 @@ struct Notice: View {
     var body: some View { Label { Text(text).textSelection(.enabled) } icon: { Image(systemName: icon).foregroundStyle(color) } }
 }
 
+struct NothingNew: View {
+    var body: some View {
+        Notice(text: L("Nothing new. Everything was copied earlier. To copy it again, turn off “Skip files copied earlier”.", "Nichts Neues. Alles wurde schon früher kopiert. Zum erneuten Kopieren schalte „Früher kopierte Dateien überspringen“ aus."), icon: "checkmark.circle.fill", color: .green)
+    }
+}
+
 struct CopyView: View {
     @Environment(AppModel.self) private var model
     @Bindable var session: CardSession
     @State private var showOptions = false
-    @State private var newProject = false
 
     var body: some View {
         let preview = session.preview
@@ -112,6 +117,7 @@ struct CopyView: View {
             Form {
                 results
                 if let c = session.contents, session.mounted {
+                    if session.nothingToDo { Section { NothingNew() } }
                     overview(c)
                     destination(preview)
                     Section {
@@ -137,7 +143,7 @@ struct CopyView: View {
                     Button(session.job.deleteAfterCopy && !session.volume.readOnly ? L("Copy and Delete Originals", "Kopieren und Originale löschen") : L("Copy", "Kopieren")) { Task { await session.copy() } }
                         .buttonStyle(.borderedProminent).tint(session.job.deleteAfterCopy && !session.volume.readOnly ? .red : nil)
                         .keyboardShortcut(.defaultAction).controlSize(.large)
-                        .disabled(preview.problem != nil || preview.paths.isEmpty)
+                        .disabled(preview.problem != nil || preview.paths.isEmpty || session.nothingToDo)
                 }.padding(12)
             }
         }
@@ -198,24 +204,33 @@ struct CopyView: View {
                 ForEach(model.profiles) { Text($0.name).tag($0.id) }
             }
             FolderField(title: L("Folder", "Zielordner"), path: $session.job.basePath)
-            if session.job.levels.contains(.project) {
-                let projects = session.projects
-                if !newProject, !projects.isEmpty {
-                    Picker(L("Project", "Projekt"), selection: Binding(get: { projects.contains(session.project) ? session.project : "" }, set: { session.project = $0 })) {
-                        Text(L("None", "Keins")).tag("")
-                        ForEach(projects, id: \.self) { Text($0).tag($0) }
-                    }
-                    Button(L("New Project…", "Neues Projekt …")) { session.project = ""; newProject = true }
-                } else {
-                    TextField(L("New project", "Neues Projekt"), text: $session.project, prompt: Text(L("e.g. Wedding Meyer", "z. B. Hochzeit Meyer")))
-                    if !projects.isEmpty { Button(L("Choose Existing Project", "Vorhandenes Projekt wählen")) { session.project = ""; newProject = false } }
-                }
-            }
+            ProjectField(session: session)
             if let p = preview.problem { Notice(text: p, icon: "exclamationmark.triangle.fill", color: .orange) }
             else {
                 LabeledContent(L("Example", "Beispiel")) {
                     VStack(alignment: .trailing) { ForEach(preview.paths, id: \.self) { Text($0).font(.caption).lineLimit(1).truncationMode(.middle).help($0) } }
                 }
+            }
+        }
+    }
+}
+
+/// Choose an existing project or name a new one.
+struct ProjectField: View {
+    @Bindable var session: CardSession
+    @State private var newProject = false
+    var body: some View {
+        if session.job.levels.contains(.project) {
+            let projects = session.projects
+            if !newProject, !projects.isEmpty {
+                Picker(L("Project", "Projekt"), selection: Binding(get: { projects.contains(session.project) ? session.project : "" }, set: { session.project = $0 })) {
+                    Text(L("None", "Keins")).tag("")
+                    ForEach(projects, id: \.self) { Text($0).tag($0) }
+                }
+                Button(L("New Project…", "Neues Projekt …")) { session.project = ""; newProject = true }
+            } else {
+                TextField(L("New project", "Neues Projekt"), text: $session.project, prompt: Text(L("e.g. Wedding Meyer", "z. B. Hochzeit Meyer")))
+                if !projects.isEmpty { Button(L("Choose Existing Project", "Vorhandenes Projekt wählen")) { session.project = ""; newProject = false } }
             }
         }
     }
@@ -378,7 +393,7 @@ struct HistoryView: View {
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
-    @State private var login = SMAppService.mainApp.status == .enabled
+    @State private var login = LoginItem.isOn
     @State private var loginError: String?
     @State private var autoCheck = Updates.shared.automatic
     @State private var autoInstall = Updates.shared.installs
@@ -390,7 +405,8 @@ struct SettingsView: View {
         Form {
             Section(L("When a card is inserted", "Wenn eine Karte eingesteckt wird")) {
                 Picker(L("Action", "Aktion"), selection: $model.settings.insertAction) {
-                    Text(L("Open window", "Fenster öffnen")).tag(AppSettings.InsertAction.window)
+                    Text(L("Small window below the menu bar icon", "Kleines Fenster unter dem Symbol")).tag(AppSettings.InsertAction.panel)
+                    Text(L("Open the main window", "Hauptfenster öffnen")).tag(AppSettings.InsertAction.window)
                     Text(L("Show notification", "Mitteilung zeigen")).tag(AppSettings.InsertAction.notification)
                     Text(L("Copy right away", "Sofort kopieren")).tag(AppSettings.InsertAction.copy)
                     Text(L("Do nothing", "Nichts tun")).tag(AppSettings.InsertAction.nothing)
@@ -398,11 +414,17 @@ struct SettingsView: View {
                 if model.settings.insertAction == .copy { Text(L("If the profile deletes originals, Rawkive still waits for your click.", "Wenn das Profil Originale löscht, wartet Rawkive trotzdem auf deinen Klick.")).font(.caption).foregroundStyle(.secondary) }
                 Toggle(L("Detect the device and load its profile", "Gerät erkennen und passendes Profil laden"), isOn: $model.settings.detectProfile)
                 Picker(L("Default profile", "Standardprofil"), selection: Binding(get: { model.defaultProfile.id }, set: { model.settings.defaultProfile = $0 })) { ForEach(model.profiles) { Text($0.name).tag($0.id) } }
-                Toggle(L("Open Rawkive at login", "Rawkive beim Anmelden öffnen"), isOn: Binding(get: { login }, set: { on in
-                    do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }; loginError = nil } catch { loginError = error.localizedDescription }
-                    login = SMAppService.mainApp.status == .enabled
-                }))
-                if let loginError { Text(loginError).foregroundStyle(.red) }
+                Toggle(isOn: Binding(get: { login }, set: { loginError = LoginItem.set($0); login = LoginItem.isOn })) {
+                    Text(L("Start at login", "Beim Anmelden starten"))
+                    Text(L("Runs in the background and waits for cards. Only the menu bar icon is visible.", "Läuft im Hintergrund und wartet auf Karten. Sichtbar ist nur das Symbol in der Menüleiste."))
+                }
+                if let loginError {
+                    Text(loginError).foregroundStyle(.red)
+                    Button(L("Open Login Items Settings", "Einstellungen für Anmeldeobjekte öffnen")) { SMAppService.openSystemSettingsLoginItems() }
+                }
+            }
+            Section(L("Setup", "Einrichtung")) {
+                Button(L("Open Setup Guide Again", "Einrichtung erneut öffnen")) { model.settings.onboarded = false }
             }
             Section(L("More file types", "Weitere Dateitypen")) {
                 ForEach(model.settings.customExtensions.sorted { $0.key < $1.key }, id: \.key) { ext, category in

@@ -25,22 +25,25 @@ public struct HistoryEntry: Codable, Identifiable, Sendable {
 }
 
 public struct AppSettings: Codable, Equatable, Sendable {
-    public enum InsertAction: String, Codable, CaseIterable, Sendable { case window, notification, copy, nothing }
-    public var insertAction: InsertAction = .window
+    public enum InsertAction: String, Codable, CaseIterable, Sendable { case panel, window, notification, copy, nothing }
+    public var insertAction: InsertAction = .panel
     public var detectProfile = true
     public var customExtensions: [String: MediaCategory] = [:]
     public var defaultProfile: UUID?
     public var compareFolders: [String] = []
+    /// True once the setup guide has been completed.
+    public var onboarded = false
     public init() {}
 
-    enum CodingKeys: String, CodingKey { case insertAction, detectProfile, customExtensions, defaultProfile, compareFolders }
+    enum CodingKeys: String, CodingKey { case insertAction, detectProfile, customExtensions, defaultProfile, compareFolders, onboarded }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        insertAction = try c.decodeIfPresent(InsertAction.self, forKey: .insertAction) ?? .window
+        insertAction = try c.decodeIfPresent(InsertAction.self, forKey: .insertAction) ?? .panel
         detectProfile = try c.decodeIfPresent(Bool.self, forKey: .detectProfile) ?? true
         customExtensions = try c.decodeIfPresent([String: MediaCategory].self, forKey: .customExtensions) ?? [:]
         defaultProfile = try c.decodeIfPresent(UUID.self, forKey: .defaultProfile)
         compareFolders = try c.decodeIfPresent([String].self, forKey: .compareFolders) ?? []
+        onboarded = try c.decodeIfPresent(Bool.self, forKey: .onboarded) ?? false
     }
 }
 
