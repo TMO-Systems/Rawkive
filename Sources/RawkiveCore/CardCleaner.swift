@@ -1,0 +1,126 @@
+import Foundation
+
+public enum CompareStatus: Sendable { case present, partial, missing }
+
+public struct ComparedGroup: Identifiable, Sendable {
+    public var id: String { group.id }
+    public let group: MediaGroup
+    public let status: CompareStatus
+    public let found: [VerifiedPair]
+}
+
+public struct CompareResult: Sendable {
+    public var groups: [ComparedGroup] = []
+    /// Cloud files that were skipped because they are not on this Mac.
+    public var skippedCloudFiles = 0
+    public var unreadable: [String] = []
+
+    /// Files that may go: every recording of their group has a verified copy.
+    public var removable: [VerifiedPair] { groups.filter { $0.status == .present }.flatMap(\.found) }
+}
+
+public struct CleanResult: Sendable {
+    public var deleted = 0
+    public var deletedBytes: Int64 = 0
+    public var kept: [FileFailure] = []
+}
+
+public enum CardCleaner {
+    /// Finds every card file in the target folders by its full contents. Names do not matter.
+    public static func compare(_ contents: CardContents, with targets: [URL], cancel: CancelToken,
+                               progress: @escaping (WorkProgress) -> Void) throws -> CompareResult {
+        var result = CompareResult()
+        let sizes = Set(contents.files.map(\.size))
+        let card = contents.root.canonical.path
+        var candidates: [Int64: [URL]] = [:]
+        var seen = Set<String>()
+        for target in targets {
+            let root = target.canonical
+            let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey], options: [.skipsHiddenFiles]) { url, _ in
+                result.unreadable.append(url.path)
+                return true
+            }
+            while let url = walker?.nextObject() as? URL {
+                try cancel.check()
+                let path = url.path
+                // The card is never proof of its own contents.
+                if path == card || path.hasPrefix(card + "/") { walker?.skipDescendants(); continue }
+                guard let v = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), v.isRegularFile == true,
+                      let size = v.fileSize, size > 0, sizes.contains(Int64(size)), seen.insert(path).inserted else { continue }
+                if FileIO.isDataless(url) { result.skippedCloudFiles += 1; continue }
+                candidates[Int64(size), default: []].append(url)
+            }
+        }
+
+        var state = WorkProgress()
+        state.totalFiles = contents.files.count
+        state.totalBytes = contents.totalBytes
+        var hashes: [String: (Data, FileStamp)] = [:]
+        func fingerprint(_ url: URL, _ tick: (Int64) -> Void) throws -> (Data, FileStamp)? {
+            if let old = hashes[url.path] { return old }
+            guard let before = FileStamp(url) else { return nil }
+            do {
+                let hash = try FileIO.hash(url, cancel: cancel, progress: tick)
+                guard FileStamp(url) == before else { return nil }
+                hashes[url.path] = (hash, before)
+                return (hash, before)
+            } catch let error as CancellationError { throw error } catch { return nil }
+        }
+
+        for group in contents.groups {
+            var found: [VerifiedPair] = []
+            for file in group.files {
+                try cancel.check()
+                state.current = file.name
+                let before = state.doneBytes
+                if let options = candidates[file.size], let own = try fingerprint(file.url, { state.doneBytes += $0; progress(state) }) {
+                    for url in options {
+                        guard let other = try fingerprint(url, { _ in }), other.0 == own.0,
+                              (other.1.device, other.1.inode) != (own.1.device, own.1.inode) else { continue }
+                        found.append(VerifiedPair(source: file, copy: url, sourceStamp: own.1, copyStamp: other.1))
+                        break
+                    }
+                }
+                state.doneBytes = before + file.size
+                state.doneFiles += 1
+                progress(state)
+            }
+            let ids = Set(found.map(\.source.id))
+            let needed = group.primaries.isEmpty ? group.files : group.primaries
+            let status: CompareStatus = needed.allSatisfy { ids.contains($0.id) } ? .present : (found.isEmpty ? .missing : .partial)
+            result.groups.append(ComparedGroup(group: group, status: status, found: found))
+        }
+        return result
+    }
+
+    /// After copying: only complete groups may go, so half a recording never stays behind.
+    public static func removable(after copy: CopyResult, plan: [PlannedGroup]) -> [VerifiedPair] {
+        let pairs = Dictionary(copy.verified.map { ($0.source.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return plan.flatMap { planned -> [VerifiedPair] in
+            let found = planned.files.compactMap { pairs[$0.file.id] }
+            let ids = Set(found.map(\.source.id))
+            let complete = found.count == planned.files.count && planned.group.primaries.allSatisfy { ids.contains($0.id) }
+            return complete ? found : []
+        }
+    }
+
+    /// Deletes card files for good. Each one is kept if it or its copy changed since the comparison.
+    /// - Parameter requireOtherVolume: only tests turn this off.
+    public static func delete(_ pairs: [VerifiedPair], cardRoot: URL, requireOtherVolume: Bool = true, cancel: CancelToken = CancelToken()) -> CleanResult {
+        var result = CleanResult()
+        let root = cardRoot.canonical.path + "/"
+        for pair in pairs {
+            if cancel.isCancelled { break }
+            func keep(_ reason: String) { result.kept.append(FileFailure(path: pair.source.relativePath, reason: reason)) }
+            guard pair.source.url.path.hasPrefix(root) else { keep("not on the card"); continue }
+            guard let source = FileStamp(pair.source.url), source == pair.sourceStamp else { keep("changed on the card"); continue }
+            guard let copy = FileStamp(pair.copy), copy == pair.copyStamp else { keep("copy changed or missing"); continue }
+            guard (source.device, source.inode) != (copy.device, copy.inode) else { keep("same file"); continue }
+            if requireOtherVolume, source.device == copy.device { keep("copy is on the same volume"); continue }
+            guard unlink(pair.source.url.path) == 0 else { keep(String(cString: strerror(errno))); continue }
+            result.deleted += 1
+            result.deletedBytes += source.size
+        }
+        return result
+    }
+}

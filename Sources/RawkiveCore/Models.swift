@@ -1,0 +1,95 @@
+import Foundation
+
+/// What a file is. Decides which folder it is sorted into.
+public enum MediaCategory: String, Codable, CaseIterable, Sendable, Identifiable {
+    case photo, raw, video, spherical, audio, sidecar
+    public var id: String { rawValue }
+}
+
+/// What kind of device recorded a card.
+public enum DeviceKind: String, Codable, CaseIterable, Sendable, Identifiable {
+    case camera, drone, spherical, actionCam, unknown
+    public var id: String { rawValue }
+}
+
+/// Identifies one exact state of a file, so later changes can be noticed.
+public struct FileStamp: Equatable, Sendable {
+    public let device: Int32
+    public let inode: UInt64
+    public let size: Int64
+    public let modifiedSeconds: Int
+    public let modifiedNanoseconds: Int
+
+    public init?(_ url: URL) {
+        var s = stat()
+        guard lstat(url.path, &s) == 0, (s.st_mode & S_IFMT) == S_IFREG else { return nil }
+        device = s.st_dev
+        inode = s.st_ino
+        size = s.st_size
+        modifiedSeconds = s.st_mtimespec.tv_sec
+        modifiedNanoseconds = s.st_mtimespec.tv_nsec
+    }
+}
+
+public struct MediaFile: Identifiable, Hashable, Sendable {
+    public var id: String { url.path }
+    public let url: URL
+    public let relativePath: String
+    public let category: MediaCategory
+    public let size: Int64
+    public let modified: Date
+    /// Files with the same key belong together (RAW + JPG, video + flight data, both 360° lenses).
+    public let groupKey: String
+
+    public var name: String { url.lastPathComponent }
+    public var stem: String { url.deletingPathExtension().lastPathComponent }
+    public var ext: String { url.pathExtension.lowercased() }
+
+    /// Name, size and time: recognises a recording again in the copy history.
+    public var ledgerKey: String {
+        "\(name.lowercased())|\(size)|\(Int(modified.timeIntervalSince1970))"
+    }
+}
+
+/// Recordings that belong together and are never separated.
+public struct MediaGroup: Identifiable, Sendable {
+    public var id: String { key }
+    public let key: String
+    public var files: [MediaFile]
+    public var date: Date
+    public var camera: String?
+
+    public var primaries: [MediaFile] { files.filter { $0.category != .sidecar } }
+    public var isSpherical: Bool { files.contains { $0.category == .spherical } }
+    /// The file whose folder the sidecar files follow.
+    public var lead: MediaFile? {
+        files.first { $0.category == .spherical } ?? files.first { $0.category == .video }
+            ?? files.first { $0.category == .raw } ?? primaries.first ?? files.first
+    }
+}
+
+public struct CardContents: Sendable {
+    public var root: URL
+    public var groups: [MediaGroup]
+    public var unknownFiles: [String]
+    public var device: DeviceKind
+    public var model: String?
+    /// Folders that could not be read. A scan with errors is incomplete.
+    public var unreadable: [String]
+
+    public var files: [MediaFile] { groups.flatMap(\.files) }
+    public var totalBytes: Int64 { files.reduce(0) { $0 + $1.size } }
+    public func count(_ category: MediaCategory) -> Int {
+        files.reduce(0) { $0 + ($1.category == category ? 1 : 0) }
+    }
+}
+
+/// Lets the interface stop work that runs in the background.
+public final class CancelToken: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+    public init() {}
+    public func cancel() { lock.withLock { cancelled = true } }
+    public var isCancelled: Bool { lock.withLock { cancelled } }
+    public func check() throws { if isCancelled { throw CancellationError() } }
+}

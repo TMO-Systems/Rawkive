@@ -1,0 +1,5 @@
+"NSRemovableVolumesUsageDescription" = "Rawkive liest deine Speicherkarten und kopiert die Aufnahmen.";
+"NSNetworkVolumesUsageDescription" = "Rawkive kopiert Aufnahmen in den gewählten Ordner.";
+"NSDesktopFolderUsageDescription" = "Rawkive kopiert Aufnahmen in den gewählten Ordner.";
+"NSDocumentsFolderUsageDescription" = "Rawkive kopiert Aufnahmen in den gewählten Ordner.";
+"NSDownloadsFolderUsageDescription" = "Rawkive kopiert Aufnahmen in den gewählten Ordner.";
