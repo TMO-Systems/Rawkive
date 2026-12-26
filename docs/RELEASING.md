@@ -2,14 +2,14 @@
 
 ## Once
 
-1. Create the update key with `.build/artifacts/sparkle/Sparkle/bin/generate_keys`. It prints the public key and keeps the private one in your keychain.
-2. Export the private key with `generate_keys -x rawkive-key` and store that file **offline in two places**. Without it, installed apps can never be updated again. Then delete the file from your Mac.
+1. Create the update key with `.build/artifacts/sparkle/Sparkle/bin/generate_keys --account rawkive`. It prints the public key and keeps the private one in your keychain.
+2. Export the private key with `generate_keys --account rawkive -x rawkive-key` and store that file **offline in two places**. Without it, installed apps can never be updated again. Then delete the file from your Mac.
 3. In the repository settings, create the environment `release` with yourself as required reviewer. Add the private key there as the secret `SPARKLE_PRIVATE_KEY`. Add the public key as the repository variable `SPARKLE_PUBLIC_KEY`.
 4. Protect `main` (the job `test` must pass) and tags that start with `v`. Turn on secret scanning, push protection and private vulnerability reporting.
 
 ## Every time
 
-1. In `CHANGELOG.md`, rename "Unreleased" to the version, such as `## 1.0.0 (2027-01-31)`. The pipeline uses this section as release notes and stops if it is missing.
+1. In `CHANGELOG.md`, rename "Unreleased" to the version (add the section if it is missing), such as `## 1.0.0 (2027-01-31)`. The pipeline uses this section as release notes and stops if it is missing.
 2. Go through this list with a real card:
    - [ ] Insert the card: window, template and number of files are right
    - [ ] Import with a second copy, then eject

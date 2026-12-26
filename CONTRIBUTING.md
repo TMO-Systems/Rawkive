@@ -8,7 +8,7 @@ Bug reports and ideas are welcome, in English or German. Small fixes can go stra
 
 1. Fork the repository and create a branch.
 2. Make your change, with a test if it touches files.
-3. Run `scripts/test.sh` and add a line to `CHANGELOG.md`.
+3. Run `scripts/test.sh` and add a line to `CHANGELOG.md` under "Unreleased".
 4. Open a pull request and say what changes for users. Pictures help if the interface changes.
 
 ## Rules
