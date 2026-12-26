@@ -25,6 +25,15 @@ public struct Diagnostics: Sendable {
     public var version = "", build = "", language = ""
     public var settings = AppSettings()
     public var cards: [(contents: CardContents, profile: Profile, drive: Drive?, busy: Bool)] = []
+    /// Drives without a readable list of files, and why.
+    public enum Unread: String, Sendable { case reading = "still being read", failed = "could not be read", notACard = "not recognized as a card" }
+    public var unread: [(state: Unread, drive: Drive?)] = []
+    /// Connected drives that cannot be ejected. Rawkive never treats them as cards.
+    public var fixedDrives = 0
+    /// Why the last import of each card did not start, see `code`.
+    public var blocked: [String] = []
+    public enum Home: String, Sendable { case applications = "Applications", other = "another folder", temporary = "temporary place, move it to Applications" }
+    public var home = Home.other
     public var history: [HistoryEntry] = []
     public var templates = 0
     public var configFile = false, updates = false
@@ -37,10 +46,13 @@ public struct Diagnostics: Sendable {
         #else
         let chip = "Intel"
         #endif
-        var lines = ["Rawkive \(version) (\(build))", "macOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion), \(chip), \(language)",
+        var lines = ["Rawkive \(version) (\(build))", "macOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion), \(chip), \(language), UTC\(Self.offset())", "Installed in: \(home.rawValue)",
                      "Templates: \(templates), new card: \(settings.insertAction.rawValue), detect device: \(yes(settings.detectProfile)), own extensions: \(settings.customExtensions.count), config file: \(yes(configFile)), updates: \(yes(updates))"]
-        if cards.isEmpty { lines += ["", "No card connected"] }
+        if cards.isEmpty, unread.isEmpty { lines += ["", "No card connected"] }
         for (n, c) in cards.enumerated() { lines += [""] + card(n + 1, c.contents, c.profile, c.drive, c.busy) }
+        if !unread.isEmpty { lines += [""] + unread.map { "Drive \($0.state.rawValue): \($0.drive?.text ?? "no details")" } }
+        if fixedDrives > 0 { lines += ["", "Drives that cannot be ejected: \(fixedDrives)"] }
+        if !blocked.isEmpty { lines += ["", "Import not possible: " + blocked.joined(separator: ", ")] }
         if !history.isEmpty { lines += ["", "Last runs, newest first"] + history.prefix(5).map(run) }
         return lines.joined(separator: "\n")
     }
@@ -53,7 +65,9 @@ public struct Diagnostics: Sendable {
         var out = ["Card \(n): \(c.device.rawValue)\(busy ? ", busy" : "")", "  Drive: \(drive?.text ?? "not readable")"]
         out.append("  Files: " + list(types) + ", recordings: \(c.groups.count), unreadable: \(c.unreadable.count)")
         if !unknown.isEmpty { out.append("  Unknown files: " + list(unknown)) }
-        out.append("  Template: \(p.mode.rawValue), places: \(p.places.count), folders: \(p.folders.flat().count), rename: \(yes(p.renameEnabled)), skip known: \(p.skipKnown ? (p.skipAnywhere ? "anywhere" : "location") : "no"), compare: \(yes(p.verifyCopies)), delete: \(yes(p.deleteAfterCopy)), eject: \(yes(p.ejectAfterCopy))")
+        if !c.ignored.isEmpty { out.append("  Files of the camera, not copied: " + list(c.ignored)) }
+        if !c.groups.isEmpty { out.append("  Dates: " + dates(c.groups)) }
+        out.append("  Template: \(p.mode.rawValue), places: \(p.places.count), folders: \(p.folders.flat().count) with \(tokens(p)), rename: \(yes(p.renameEnabled)), skip known: \(p.skipKnown ? (p.skipAnywhere ? "anywhere" : "location") : "no"), compare: \(yes(p.verifyCopies)), delete: \(yes(p.deleteAfterCopy)), eject: \(yes(p.ejectAfterCopy))")
         for (name, path) in [("Target", p.basePath), ("Second copy", p.secondPath)] {
             if !path.isEmpty { out.append("  \(name): \(Drive(URL(fileURLWithPath: path))?.text ?? "not connected")") }
             else if name == "Target" { out.append("  Target: none") }
@@ -61,10 +75,47 @@ public struct Diagnostics: Sendable {
         return out
     }
 
+    /// Only years, so the report does not say when somebody was on a job.
+    private func dates(_ groups: [MediaGroup]) -> String {
+        let calendar = Calendar(identifier: .gregorian), years = groups.map { calendar.component(.year, from: $0.date) }
+        let days = Set(groups.map { calendar.startOfDay(for: $0.date) }).count, future = groups.filter { $0.date > Date(timeIntervalSinceNow: 86400) }.count
+        var sources: [String: Int] = [:]
+        for g in groups { sources[g.dateSource.rawValue, default: 0] += 1 }
+        return "\(days) days, years \(years.min()!) to \(years.max()!), in the future \(future), from: " + list(sources)
+    }
+
+    /// The placeholders of the folders from top to bottom. Never the text around them.
+    private func tokens(_ p: Profile) -> String {
+        var seen: [String] = []
+        for t in p.folders.flat().flatMap(\.node.template.tokens).compactMap({ FolderToken($0) }) where !seen.contains(t.rawValue) { seen.append(t.rawValue) }
+        return seen.isEmpty ? "fixed names" : seen.joined(separator: " + ")
+    }
+
+    private static func offset(_ zone: TimeZone = .current) -> String {
+        let m = zone.secondsFromGMT() / 60
+        return String(format: "%+d", m / 60) + (m % 60 == 0 ? "" : String(format: ":%02d", abs(m % 60)))
+    }
+
+    /// A fixed word for an error, without the names in it.
+    public static func code(_ error: Error) -> String {
+        switch error {
+        case PlanError.noDestination: "no folder chosen"
+        case PlanError.notConnected: "drive not connected"
+        case PlanError.secondNotConnected: "second drive not connected"
+        case PlanError.secondOverlaps: "second copy inside the first location"
+        case PlanError.protected: "folder of the system"
+        case PlanError.destinationOnCard: "location is on the card"
+        case is NotEnoughSpace: "not enough space"
+        default: reason(describe(error))
+        }
+    }
+
     private func run(_ e: HistoryEntry) -> String {
         var reasons: [String: Int] = [:]
         for f in e.failures { reasons[Self.reason(f.reason), default: 0] += 1 }
-        return "  \(e.kind.rawValue): copied \(e.copied), already there \(e.alreadyThere), deleted \(e.deleted), \(Self.gigabytes(e.bytes))" + (e.cancelled ? ", stopped" : "")
+        let days = max(0, Int(Date().timeIntervalSince(e.date) / 86400))
+        let speed = e.seconds.flatMap { $0 >= 1 ? " in \(Int($0)) s (\(Int(Double(e.bytes) / 1e6 / $0)) MB/s)" : nil } ?? ""
+        return "  \(days == 0 ? "today" : "\(days) days ago"), \(e.kind.rawValue): copied \(e.copied), already there \(e.alreadyThere), deleted \(e.deleted), \(Self.gigabytes(e.bytes))\(speed)" + (e.cancelled ? ", stopped" : "")
             + (reasons.isEmpty ? "" : ", problems: " + list(reasons))
     }
 
@@ -77,8 +128,12 @@ public struct Diagnostics: Sendable {
     /// Extensions that Rawkive does not know can hold anything, so they stay out.
     static func type(_ url: URL) -> String {
         let ext = url.pathExtension.lowercased()
-        return FileTypes.lookup[ext] != nil ? ext : ext.isEmpty ? "without extension" : "other"
+        return FileTypes.lookup[ext] != nil || others.contains(ext) ? ext : ext.isEmpty ? "without extension" : "other"
     }
+
+    /// Public file types that Rawkive does not support. Seeing them here shows what is missing.
+    private static let others: Set<String> = ["cine", "arq", "heics", "dcr", "kdc", "mef", "mos", "cap", "eip", "rwz", "bay", "webp", "jxl", "bmp", "gif",
+                                              "webm", "vob", "mod", "tod", "dv", "ts", "mxl", "dpx", "exr", "gcsv", "bbl", "bfl", "fit", "ogg", "opus", "caf", "w64", "rf64", "bwf", "zip", "pdf"]
 
     /// Texts from macOS can contain file names. Only known ones are passed on.
     static func reason(_ text: String) -> String {

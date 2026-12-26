@@ -57,16 +57,21 @@ public enum CardCleaner {
         var state = WorkProgress()
         state.totalFiles = contents.files.count
         state.totalBytes = contents.totalBytes
-        var hashes: [String: (Data, FileStamp)] = [:]
-        func fingerprint(_ url: URL, _ tick: (Int64) -> Void) throws -> (Data, FileStamp)? {
-            if let old = hashes[url.path] { return old }
-            guard let before = FileStamp(url) else { return nil }
-            do {
-                let hash = try FileIO.hash(url, cancel: cancel, progress: tick)
-                guard FileStamp(url) == before else { return nil }
-                hashes[url.path] = (hash, before)
-                return (hash, before)
-            } catch let error as CancellationError { throw error } catch { return nil }
+        // Nil for files that could not be read.
+        var hashes: [String: (Data, FileStamp)?] = [:]
+        /// Reads all of them at the same time. `tick` belongs to the first one.
+        func read(_ urls: [URL], _ tick: (Int64) -> Void) throws {
+            let lock = NSLock()
+            FileIO.each(urls.count) { i in
+                guard let before = FileStamp(urls[i]), let hash = try? FileIO.hash(urls[i], cancel: cancel, progress: { if i == 0 { tick($0) } }),
+                      FileStamp(urls[i]) == before else { return lock.withLock { hashes[urls[i].path] = .some(nil) } }
+                lock.withLock { hashes[urls[i].path] = (hash, before) }
+            }
+            try cancel.check()
+        }
+        func fingerprint(_ url: URL) throws -> (Data, FileStamp)? {
+            if hashes[url.path] == nil { try read([url]) { _ in } }
+            return hashes[url.path] ?? nil
         }
 
         let needsSecond = second != nil
@@ -76,13 +81,24 @@ public enum CardCleaner {
                 try cancel.check()
                 state.current = file.name
                 let before = state.doneBytes
-                if let options = candidates[file.size], let own = try fingerprint(file.url, { state.doneBytes += $0; progress(state) }) {
+                if let options = candidates[file.size] {
+                    // The card and the first candidate on every drive work at the same time. Each of them is needed anyway.
+                    var drives = Set<Int32>(), places = Set<Bool>()
+                    let first = options.filter { url in
+                        guard places.insert(other.map(url.path.hasPrefix) ?? false).inserted, hashes[url.path] == nil, let s = FileStamp(url) else { return false }
+                        return drives.insert(s.device).inserted
+                    }
+                    try read([file.url] + first) { state.doneBytes += $0; progress(state) }
+                }
+                if let options = candidates[file.size], let own = try fingerprint(file.url) {
                     var first: VerifiedPair.Copy?, second: VerifiedPair.Copy?
                     for url in options {
                         let inSecond = other.map(url.path.hasPrefix) ?? false
                         if inSecond ? second != nil : first != nil { continue }
-                        guard let other = try fingerprint(url, { _ in }), other.0 == own.0,
-                              (other.1.device, other.1.inode) != (own.1.device, own.1.inode) else { continue }
+                        guard let other = try fingerprint(url), other.0 == own.0,
+                              (other.1.device, other.1.inode) != (own.1.device, own.1.inode),
+                              // Two names of one file are one copy.
+                              ![first, second].contains(where: { $0.map { ($0.stamp.device, $0.stamp.inode) == (other.1.device, other.1.inode) } == true }) else { continue }
                         if inSecond { second = .init(url: url, stamp: other.1) } else { first = .init(url: url, stamp: other.1) }
                         if first != nil, !needsSecond || second != nil { break }
                     }
@@ -116,6 +132,11 @@ public enum CardCleaner {
     public static func delete(_ pairs: [VerifiedPair], cardRoot: URL, requireOtherVolume: Bool = true, cancel: CancelToken = CancelToken()) -> CleanResult {
         var result = CleanResult()
         let root = cardRoot.canonical.path + "/"
+        // Copies made by another program may not have their names on the drive yet.
+        do { try FileIO.settle(Set(pairs.flatMap { [$0.copy] + ($0.secondCopy.map { [$0] } ?? []) }.map { $0.deletingLastPathComponent().path })) } catch {
+            result.kept = pairs.map { FileFailure(path: $0.source.relativePath, reason: describe(error)) }
+            return result
+        }
         for pair in pairs {
             if cancel.isCancelled { break }
             func keep(_ reason: String) { result.kept.append(FileFailure(path: pair.source.relativePath, reason: reason)) }
@@ -127,6 +148,12 @@ public enum CardCleaner {
             if let second = pair.second {
                 guard let now = FileStamp(second.url), now == second.stamp else { keep(FileFailure.second + "copy changed or missing"); continue }
                 guard (source.device, source.inode) != (now.device, now.inode), !requireOtherVolume || source.device != now.device else { keep(FileFailure.second + "copy is on the same volume"); continue }
+            }
+            // Something touched a copy without changing its time. Only its contents can tell now.
+            let touched = [(pair.copy, pair.copyStamp)] + (pair.second.map { [($0.url, $0.stamp)] } ?? [])
+            let doubtful = touched.filter { FileStamp($0.0)?.changed != $0.1.changed }.map(\.0)
+            if !doubtful.isEmpty {
+                guard let again = try? CopyEngine().compare(pair.source, doubtful, cancel), !again.copies.contains(where: { $0 == nil }) else { keep("copy changed or missing"); continue }
             }
             guard unlink(pair.source.url.path) == 0 else { keep(String(cString: strerror(errno))); continue }
             result.deleted += 1

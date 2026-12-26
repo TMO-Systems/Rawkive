@@ -1,0 +1,44 @@
+name: Camera or file type is missing / Kamera oder Dateityp fehlt
+description: Rawkive does not know your device or its files. / Rawkive kennt dein Gerät oder seine Dateien nicht.
+labels: [device]
+body:
+  - type: input
+    id: device
+    attributes:
+      label: Exact model / Genaues Modell
+      placeholder: "Tascam DR-40X"
+    validations: { required: true }
+  - type: dropdown
+    id: finder
+    attributes:
+      label: Does the card show up as a drive in Finder? / Erscheint die Karte im Finder als Laufwerk?
+      description: If not, please try a card reader first. / Falls nicht, probiere zuerst einen Kartenleser.
+      options:
+        - "Yes / Ja"
+        - "No / Nein"
+    validations: { required: true }
+  - type: textarea
+    id: layout
+    attributes:
+      label: Folders and file names on the card / Ordner und Dateinamen auf der Karte
+      description: |
+        This helps most. A few lines are enough, names given by the camera are best. A picture of the Finder window works, too. Please do not upload recordings.
+        Das hilft am meisten. Ein paar Zeilen reichen, am besten mit den Namen, die das Gerät selbst vergibt. Ein Bild vom Finder-Fenster geht auch. Bitte lade keine Aufnahmen hoch.
+      placeholder: |
+        SOUND/TASCAM_0001.wav
+        SOUND/TASCAM_0001S34.wav
+        UTILITY/DR-40X.sys
+      render: text
+    validations: { required: true }
+  - type: textarea
+    id: together
+    attributes:
+      label: Which files belong together? / Welche Dateien gehören zusammen?
+      placeholder: "0001.wav + 0001S34.wav = one recording / eine Aufnahme"
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics / Diagnose
+      description: "With the card connected: Rawkive → Settings → Help → Show Diagnostics → Copy. / Bei eingesteckter Karte: Rawkive → Einstellungen → Hilfe → Diagnose zeigen → Kopieren."
+      render: text
+    validations: { required: true }

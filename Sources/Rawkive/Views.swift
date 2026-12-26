@@ -37,7 +37,7 @@ struct TidyView: View {
             Form {
                 if let m = session.message { Section { Notice(text: m, icon: "exclamationmark.triangle.fill") } }
                 if let d = session.deletion {
-                    Section { Notice(text: L("\(d.deleted) originals deleted, \(bytes(d.deletedBytes)) freed. \(d.kept.count) kept.", "\(d.deleted) Originale gelöscht, \(bytes(d.deletedBytes)) frei geworden. \(d.kept.count) behalten."), icon: "trash") }
+                    Section { Notice(text: L("Originals deleted: \(d.deleted), kept: \(d.kept.count). \(bytes(d.deletedBytes)) freed.", "Originale gelöscht: \(d.deleted), behalten: \(d.kept.count). \(bytes(d.deletedBytes)) frei geworden."), icon: "trash") }
                 }
                 Section {
                     ForEach(model.settings.compareFolders, id: \.self) { f in
@@ -50,7 +50,7 @@ struct TidyView: View {
                     HStack {
                         Button(L("Add Folder…", "Ordner hinzufügen …")) { if let p = chooseFolder() { add(p) } }
                         ForEach(Set(session.usedPlaces.map { $0.path.isEmpty ? session.job.basePath : $0.path }).filter { !$0.isEmpty && !model.settings.compareFolders.contains($0) }.sorted(), id: \.self) { f in
-                            Button(L("Add \(shortPath(f))", "\(shortPath(f)) hinzufügen")) { add(f) }
+                            Button { add(f) } label: { Text(L("Add \(shortPath(f))", "\(shortPath(f)) hinzufügen")).lineLimit(1).truncationMode(.middle).frame(maxWidth: 380) }.help(f)
                         }
                     }
                 } header: { Text(L("Is it already in these folders?", "Liegt es schon in diesen Ordnern?")) } footer: {
@@ -67,12 +67,12 @@ struct TidyView: View {
                     .buttonStyle(MainButton()).disabled(model.settings.compareFolders.isEmpty)
                 Spacer()
                 if let pairs = session.comparison?.removable, !pairs.isEmpty {
-                    Button(L("Delete \(pairs.count) Saved Files…", "\(pairs.count) gesicherte Dateien löschen …"), role: .destructive) { confirming = true }
+                    Button(L("Delete Saved Files (\(pairs.count))…", "Gesicherte Dateien löschen (\(pairs.count)) …"), role: .destructive) { confirming = true }
                         .buttonStyle(SideButton()).disabled(session.volume.readOnly)
-                        .confirmationDialog(L("Delete \(pairs.count) files from “\(session.volume.name)”?", "\(pairs.count) Dateien von „\(session.volume.name)“ löschen?"), isPresented: $confirming) {
+                        .confirmationDialog(L("Delete \(files(pairs.count)) from “\(session.volume.name)”?", "\(files(pairs.count)) von „\(session.volume.name)“ löschen?"), isPresented: $confirming) {
                             Button(L("Delete for Good", "Endgültig löschen"), role: .destructive) { Task { await session.deleteCompared() } }
                         } message: {
-                            Text(L("\(bytes(pairs.reduce(0) { $0 + $1.source.size })). Identical copies are in: \(places(pairs)). This cannot be undone.", "\(bytes(pairs.reduce(0) { $0 + $1.source.size })). Identische Kopien liegen in: \(places(pairs)). Das lässt sich nicht rückgängig machen."))
+                            Text((session.job.second != nil && pairs.contains { !$0.hasSecond } ? L("The template wants two copies, but only one was looked for. ", "Die Vorlage will zwei Kopien, gesucht wurde nur eine. ") : "") + L("\(bytes(pairs.reduce(0) { $0 + $1.source.size })). Identical copies are in: \(places(pairs)). This cannot be undone.", "\(bytes(pairs.reduce(0) { $0 + $1.source.size })). Identische Kopien liegen in: \(places(pairs)). Das lässt sich nicht rückgängig machen."))
                         }
                 }
             }.padding(.horizontal, 48).padding(.vertical, 24)
@@ -107,7 +107,7 @@ struct TidyView: View {
             }
             if shown.count > 500 { Text(L("and \(shown.count - 500) more", "und \(shown.count - 500) weitere")).foregroundStyle(.secondary) }
             if c.skippedCloudFiles > 0 { Notice(text: L("\(c.skippedCloudFiles) cloud files are not on this Mac and were not compared.", "\(c.skippedCloudFiles) Cloud-Dateien liegen nicht auf diesem Mac und wurden nicht verglichen."), icon: "icloud") }
-            if !c.unreadable.isEmpty { Notice(text: L("\(c.unreadable.count) folders could not be read.", "\(c.unreadable.count) Ordner waren nicht lesbar."), icon: "exclamationmark.triangle.fill") }
+            if !c.unreadable.isEmpty { Notice(text: L("Could not be read: \(folders(c.unreadable.count)).", "Nicht lesbar: \(folders(c.unreadable.count))."), icon: "exclamationmark.triangle.fill") }
         } header: { Text(L("Recordings", "Aufnahmen")) }
     }
 }
@@ -180,6 +180,7 @@ struct SettingsView: View {
                     Button(L("Add", "Hinzufügen")) { for e in parseExtensions(newExtension) { model.settings.customExtensions[e] = newCategory }; newExtension = "" }.disabled(parseExtensions(newExtension).isEmpty)
                 }
             }
+            PlugInSection()
             HelpSection()
             Section("Updates") {
                 if Updates.shared.isAvailable {

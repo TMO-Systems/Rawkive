@@ -1,11 +1,19 @@
 import Foundation
 import ImageIO
+import UniformTypeIdentifiers
 
 public enum CardScanner {
     static let skippedFolders: Set<String> = [
         ".Spotlight-V100", ".Trashes", ".fseventsd", ".TemporaryItems", ".DocumentRevisions-V100",
         "System Volume Information", "$RECYCLE.BIN",
     ]
+
+    /// True if macOS or the permissions of the drive do not let Rawkive look inside.
+    public static func isBlocked(_ root: URL) -> Bool {
+        guard let folder = opendir(root.path) else { return errno == EPERM || errno == EACCES }
+        closedir(folder)
+        return false
+    }
 
     /// Looks only at folder names, so it is fast enough to run whenever a volume appears.
     public static func looksLikeCameraCard(_ root: URL) -> Bool {
@@ -60,6 +68,9 @@ public enum CardScanner {
 
         var files: [MediaFile] = []
         var unknown: [String] = []
+        var ignored: [String: Int] = [:]
+        // A damaged or prepared card can claim sizes that no card has.
+        let most = (try? root.resourceValues(forKeys: [.volumeTotalCapacityKey]))?.volumeTotalCapacity.map(Int64.init) ?? 1 << 50
         let prefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
         while let url = walker.nextObject() as? URL {
             try cancel.check()
@@ -77,9 +88,10 @@ public enum CardScanner {
             let relative = String(path.dropFirst(prefix.count))
             let parents = Array(relative.split(separator: "/").map(String.init).dropLast())
             guard let category = FileTypes.category(name: name, parents: parents, custom: custom) else {
-                if !FileTypes.isHousekeeping(name) { unknown.append(relative) }
+                if FileTypes.isHousekeeping(name) { ignored[url.pathExtension.lowercased(), default: 0] += 1 } else { unknown.append(relative) }
                 continue
             }
+            guard Int64(values?.fileSize ?? 0) <= most else { unreadable.append(path); continue }
             files.append(MediaFile(url: url, relativePath: relative, category: category,
                                    size: Int64(values?.fileSize ?? 0),
                                    modified: values?.contentModificationDate ?? .distantPast,
@@ -106,47 +118,61 @@ public enum CardScanner {
         let model = goProModel(root) ?? mostCommon(groups.compactMap(\.camera))
         let device = detectDevice(files: files, model: model)
         for i in groups.indices where groups[i].camera == nil { groups[i].camera = model }
-        return CardContents(root: root, groups: groups, unknownFiles: unknown.sorted(), device: device, model: model, unreadable: unreadable)
+        return CardContents(root: root, groups: groups, unknownFiles: unknown.sorted(), device: device, model: model, unreadable: unreadable, ignored: ignored)
     }
 
     // MARK: Details
 
     static func readDetails(of group: inout MediaGroup) {
-        var dates: [Date] = []
+        var dates: [(Date, DateSource)] = []
         for file in group.primaries.isEmpty ? group.files : group.primaries {
             if file.category == .photo || file.category == .raw || file.ext == "insp" {
                 let (date, model) = imageDetails(file.url)
                 if group.camera == nil { group.camera = model }
-                if let date { dates.append(date); continue }
+                if let date { dates.append((date, .contents)); continue }
             }
-            dates.append(dateFromName(file.stem) ?? file.modified)
+            dates.append(dateFromName(file.stem).map { ($0, .name) } ?? (file.modified, .fileSystem))
         }
         if group.camera == nil, let xml = group.files.first(where: { $0.ext == "xml" && $0.size < 1_000_000 }),
            let text = try? String(contentsOf: xml.url, encoding: .utf8),
            let m = text.firstMatch(of: /modelName="([^"]+)"/) {
-            group.camera = String(m.1)
+            group.camera = tidy(String(m.1))
         }
-        group.date = dates.min() ?? .distantPast
+        if let first = dates.min(by: { $0.0 < $1.0 }) { (group.date, group.dateSource) = first }
+    }
+
+    private static let bad = CharacterSet.controlCharacters.union(.illegalCharacters).union(.newlines)
+    /// Names from a card are shown and become folders, so they are short and have no hidden characters.
+    static func tidy(_ name: String) -> String? {
+        let s = String(String.UnicodeScalarView(name.unicodeScalars.prefix(500).filter { !bad.contains($0) })).trimmingCharacters(in: .whitespaces)
+        return s.isEmpty ? nil : String(s.prefix(64))
+    }
+
+    /// The name of a file can lie. Only formats that cameras write are read any further.
+    private static func isPhoto(_ source: CGImageSource) -> Bool {
+        guard let type = (CGImageSourceGetType(source) as String?).flatMap({ UTType($0) }) else { return false }
+        return type.conforms(to: .rawImage) || [.jpeg, .heic, .heif, .png, .tiff].contains(where: type.conforms) || ["public.avif", "public.heif-standard"].contains(type.identifier)
     }
 
     static func imageDetails(_ url: URL) -> (Date?, String?) {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary), isPhoto(source),
               let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else { return (nil, nil) }
         let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any]
         let tiff = props[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
         let text = exif?[kCGImagePropertyExifDateTimeOriginal] as? String ?? tiff?[kCGImagePropertyTIFFDateTime] as? String
-        let model = (tiff?[kCGImagePropertyTIFFModel] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters))
-        return (text.flatMap { parseDigits($0) }, model?.isEmpty == false ? model : nil)
+        return (text.flatMap { parseDigits($0) }, (tiff?[kCGImagePropertyTIFFModel] as? String).flatMap(tidy))
     }
 
+    // Reading a pattern takes longer than using it.
+    nonisolated(unsafe) private static let nameDate = /(?:^|[^0-9])(20[0-9]{6})[_-]?([0-9]{6})(?:[^0-9]|$)/
     /// DJI_20240131101530_0001_D and VID_20240131_101530_00_001 carry the recording time in the name.
     static func dateFromName(_ stem: String) -> Date? {
-        guard let m = stem.firstMatch(of: /(?:^|[^0-9])(20[0-9]{6})[_-]?([0-9]{6})(?:[^0-9]|$)/) else { return nil }
+        guard let m = stem.firstMatch(of: nameDate) else { return nil }
         return parseDigits(String(m.1) + String(m.2))
     }
 
     static func parseDigits(_ text: String) -> Date? {
-        let d = text.filter(\.isNumber).prefix(14).compactMap(\.wholeNumberValue)
+        let d = text.filter { $0.isASCII && $0.isNumber }.prefix(14).compactMap(\.wholeNumberValue)
         guard d.count == 14 else { return nil }
         func n(_ r: Range<Int>) -> Int { d[r].reduce(0) { $0 * 10 + $1 } }
         let c = DateComponents(year: n(0..<4), month: n(4..<6), day: n(6..<8), hour: n(8..<10), minute: n(10..<12), second: n(12..<14))
@@ -155,9 +181,10 @@ public enum CardScanner {
     }
 
     static func goProModel(_ root: URL) -> String? {
-        guard let text = try? String(contentsOf: root.appendingPathComponent("MISC/version.txt"), encoding: .utf8),
+        let file = root.appendingPathComponent("MISC/version.txt")
+        guard let size = FileStamp(file)?.size, size < 65536, let text = try? String(contentsOf: file, encoding: .utf8),
               let m = text.firstMatch(of: /"camera type"\s*:\s*"([^"]+)"/) else { return nil }
-        let name = String(m.1)
+        guard let name = tidy(String(m.1)) else { return nil }
         return name.localizedCaseInsensitiveContains("gopro") ? name : "GoPro " + name
     }
 
@@ -170,8 +197,8 @@ public enum CardScanner {
         let recordings = files.filter { $0.category != .sidecar }
         if !recordings.isEmpty, recordings.allSatisfy({ $0.category == .audio }) { return .recorder }
         let m = (model ?? "").uppercased()
-        let names = files.map { $0.name.uppercased() }
-        if m.contains("GOPRO") || m.hasPrefix("HERO") || names.contains(where: { $0.wholeMatch(of: /G[XH][0-9]{6}\.MP4/) != nil })
+        let names = files.map { $0.name.uppercased() }, goPro = /G[XH][0-9]{6}\.MP4/
+        if m.contains("GOPRO") || m.hasPrefix("HERO") || names.contains(where: { $0.wholeMatch(of: goPro) != nil })
             || files.contains(where: { $0.relativePath.uppercased().contains("GOPRO/") }) { return .actionCam }
         if m.contains("OSMO") || m.contains("POCKET") || m.contains("ACTION") || m.contains("INSTA360") { return .actionCam }
         // DJI drones and Osmo cameras share their file names. Without a telling model, assume a drone.

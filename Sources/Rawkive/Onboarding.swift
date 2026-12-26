@@ -59,7 +59,7 @@ struct SetupAnswers: Equatable {
 
 struct OnboardingView: View {
     private let model: AppModel
-    private let before: SetupAnswers
+    @State private var before: SetupAnswers
     @State private var answers: SetupAnswers
     @State private var step = 0
     @State private var login: Bool
@@ -71,7 +71,7 @@ struct OnboardingView: View {
     init(model: AppModel) {
         self.model = model
         let current = SetupAnswers(model.defaultProfile)
-        before = current
+        _before = State(initialValue: current)
         _answers = State(initialValue: current)
         // Suggested on first start, nothing is switched on before the last step.
         _login = State(initialValue: LoginItem.isOn || model.history.isEmpty)
@@ -139,15 +139,16 @@ struct OnboardingView: View {
             }
             Section {
                 LabeledContent(L("Already using Rawkive on another Mac?", "Rawkive läuft schon auf einem anderen Mac?")) {
-                    Button(L("Use Its Configuration…", "Config übernehmen …")) {
+                    Button(L("Use Its Configuration…", "Config-Datei übernehmen …")) {
                         guard model.sync.open(replaceMine: true) else { return }
-                        model.settings.onboarded = true
-                        model.page = model.sessions.first(where: \.volume.isCard).map { .card($0.id) } ?? .home
+                        // Folders and sorting come from the file. What concerns this Mac is still asked.
+                        before = SetupAnswers(model.defaultProfile); answers = before
+                        go(3)
                     }
                 }
             }
         case 1:
-            Section { FolderField(title: L("Folder", "Zielordner"), path: $answers.folder) } footer: {
+            Section { FolderField(title: L("Folder", "Speicherort"), path: $answers.folder) } footer: {
                 Text(L("An external drive works too, as long as it is connected when you copy.", "Auch ein externes Laufwerk ist möglich, solange es beim Kopieren angeschlossen ist.")).foregroundStyle(.secondary)
             }
         case 2:
@@ -191,7 +192,7 @@ struct OnboardingView: View {
             }
         default:
             Section {
-                LabeledContent(L("Folder", "Zielordner"), value: shortPath(answers.folder))
+                LabeledContent(L("Folder", "Speicherort"), value: shortPath(answers.folder))
                 LabeledContent(L("Sorted by", "Sortierung"), value: answers.levels.map(example) ?? L("My own folders", "Eigene Ordner"))
                 LabeledContent(L("Start at login", "Beim Anmelden starten"), value: yes(login))
                 LabeledContent(L("Delete originals", "Originale löschen"), value: yes(answers.delete))
@@ -216,12 +217,12 @@ struct OnboardingView: View {
     private func example(_ levels: [FolderLevel]) -> String {
         levels.map {
             switch $0 {
-            case .project: FolderToken.project.sign
-            case .year: FolderToken.year.sign
-            case .month: FolderToken.month.sign
-            case .day: FolderToken.day.sign
+            case .project: L("Wedding Miller", "Hochzeit Meyer")
+            case .year: "2027"
+            case .month: "05"
+            case .day: "2027-05-14"
             case .type: L("Photos", "Fotos")
-            case .device: FolderToken.camera.sign
+            case .device: "DJI Mini 4"
             }
         }.joined(separator: " › ")
     }
@@ -235,6 +236,6 @@ struct OnboardingView: View {
         for i in model.profiles.indices { answers.apply(to: &model.profiles[i], since: before) }
         if Updates.shared.isAvailable { Updates.shared.installs = autoInstall }
         model.settings.onboarded = true
-        model.page = model.sessions.first(where: \.volume.isCard).map { .card($0.id) } ?? .home
+        model.page = model.currentCard.map { .card($0.id) } ?? .home
     }
 }

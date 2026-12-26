@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 @testable import RawkiveCore
@@ -643,6 +644,39 @@ final class Sandbox {
         #expect(try Data(contentsOf: copy) == Data(contentsOf: source))
     }
 
+    /// Reading, hashing and writing overlap. Every length around the size of one part has to survive that.
+    @Test func filesOfAnyLengthArriveUnchanged() throws {
+        let s = try Sandbox()
+        for size in [0, 1, FileIO.chunk - 1, FileIO.chunk, FileIO.chunk + 1, 3 * FileIO.chunk + 5] {
+            var data = Data(count: size)
+            data.withUnsafeMutableBytes { arc4random_buf($0.baseAddress, $0.count) }
+            let source = s.card.appendingPathComponent("\(size)"), copies = ["a", "b"].map { s.target.appendingPathComponent("\(size)\($0)") }
+            try data.write(to: source)
+            var done: Int64 = 0
+            let r = try FileIO.copy(source, to: copies, cancel: CancelToken()) { done += $0 }
+            #expect(r.hash == Data(SHA256.hash(data: data)) && r.errors.allSatisfy { $0 == nil } && done == Int64(size))
+            for c in copies { #expect(try Data(contentsOf: c) == data && FileIO.hash(c, cancel: CancelToken()) == r.hash) }
+        }
+    }
+
+    @Test func aDifferentFileOfTheSameSizeDoesNotHideTheCopy() throws {
+        let s = try Sandbox()
+        try s.put("DCIM/A.JPG", "right")
+        try s.put("a/A.JPG", "wrong", in: s.target)
+        try s.put("b/A.JPG", "right", in: s.target)
+        try s.put("DCIM/B.JPG", "other")
+        let r = try CardCleaner.compare(CardScanner.scan(s.card), with: [s.target], cancel: CancelToken()) { _ in }
+        #expect(r.removable.map(\.source.name) == ["A.JPG"] && r.removable.first?.copy.path.hasSuffix("b/A.JPG") == true)
+    }
+
+    @Test func severalCardsCanBeReadAtTheSameTime() {
+        DispatchQueue.concurrentPerform(iterations: 2000) { i in
+            let n = String(format: "%06d", i)
+            #expect(FileTypes.groupKey(relativePath: "DCIM/100GOPRO/GX\(n).MP4") == "/DCIM/100GOPRO/GOPRO_\(n)")
+            #expect(CardScanner.dateFromName("DJI_20240131\(n.suffix(4))30_0001_D") != nil || Int(n.suffix(4))! % 100 > 59 || Int(n.suffix(4))! / 100 > 23)
+        }
+    }
+
     private func date(_ u: URL) throws { try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)], ofItemAtPath: u.path) }
     private func skipped(_ s: Sandbox, ledger: [String: [String]] = [:]) throws -> [String] {
         let c = try CardScanner.scan(s.card)
@@ -767,7 +801,7 @@ final class Sandbox {
         #expect(SharedConfig.risks(from: config([a]), to: config([b])).isEmpty, "Harmless changes need no question")
         b.deleteAfterCopy = true; b.startImmediately = true; b.verifyCopies = false; b.basePath = "/Volumes/X"
         var s = AppSettings(); s.insertAction = .copy
-        #expect(SharedConfig.risks(from: config([a]), to: config([b], s)) == [.destination(template: "B", path: "/Volumes/X"), .deletes(template: "B"), .starts(template: "B"), .unchecked(template: "B"), .copiesRightAway])
+        #expect(SharedConfig.risks(from: config([a]), to: config([b], s)) == [.deletes(template: "B"), .unchecked(template: "B"), .destination(template: "B", path: "/Volumes/X"), .starts(template: "B"), .copiesRightAway])
         #expect(SharedConfig.risks(from: config([b], s), to: config([a])).count == 1, "Going back to safe only changes the place")
         b.id = UUID(); b.basePath = "/h/a/Bilder"; b.startImmediately = false; b.verifyCopies = true
         #expect(SharedConfig.risks(from: config([a]), to: config([a, b])) == [.deletes(template: "B")])
@@ -899,5 +933,58 @@ final class Sandbox {
         #expect(!text.contains(NSUserName()) && !text.contains("/") && !text.contains(s.base.lastPathComponent), "\(text)")
         #expect(text.contains("Rawkive 1.2.3") && text.contains("jpg 1") && text.contains("Unknown files: other 1") && text.contains("Second copy: not connected"))
         #expect(text.contains("checksum mismatch 1") && text.contains("second copy: No space left on device 1") && text.contains("other 1") && text.contains("could not be read 1"), "\(text)")
+    }
+
+    @Test func theReportTellsWhatIsWrong() throws {
+        let s = try Sandbox()
+        try s.put("DCIM/DJI_20240131101530_0001_D.MP4"); try s.put("DCIM/a.cine"); try s.put("DCIM/b.geheim"); try s.put("notes.txt")
+        let old = try s.put("DCIM/GX010001.MP4")
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_451_606_400 + 86400)], ofItemAtPath: old.path)
+        var p = s.profile(); p.folders = .tree([.project, .day], projectName: "Geheim_{date}_{project}", folders: [])
+        var d = Diagnostics()
+        d.cards = [(try CardScanner.scan(s.card), p, nil, false)]
+        d.unread = [(.notACard, nil)]
+        d.blocked = [Diagnostics.code(PlanError.notConnected("GeheimPlatte")), Diagnostics.code(NotEnoughSpace(volume: "/Volumes/Geheim", needed: 2, available: 1))]
+        d.history = [HistoryEntry(kind: .copy, card: "Geheim", copied: 1, bytes: 1_000_000_000, seconds: 10)]
+        let text = d.text
+        #expect(!text.lowercased().contains("geheim"), "\(text)")
+        for part in ["2 days, years 2016 to 2024", "file name 1", "file system 1", "cine 1", "other 1", "not copied: txt 1", "with date + project + day",
+                     "Drive not recognized as a card", "drive not connected, not enough space", "in 10 s (100 MB/s)"] { #expect(text.contains(part), "\(part) is missing in:\n\(text)") }
+        #expect(!text.contains("No card connected"))
+    }
+
+    @Test func aFolderThatCannotBeMadeHasAReason() throws {
+        let s = try Sandbox()
+        try s.put("DCIM/a.jpg")
+        chmod(s.target.path, 0o555); defer { chmod(s.target.path, 0o755) }
+        let (result, _) = try s.run(s.profile())
+        #expect(result.failures.map(\.reason) == ["Permission denied"])
+        #expect(Diagnostics.reason(result.failures[0].reason) == "Permission denied")
+    }
+}
+
+@Suite struct Editors {
+    private func project() throws -> URL {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("A & B")
+        for p in ["Video/Cam 1/C1.MP4", "Video/Cam 1/C1.XML", "Video/C2.MOV", "Ton/Z1.WAV", "RAW/P1.ARW", ".hidden/C9.MP4"] {
+            let u = root.appendingPathComponent(p)
+            try FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("x".utf8).write(to: u)
+        }
+        return root
+    }
+
+    @Test func lightroomGetsBothSpellingsOfAnUmlaut() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), u = root.appendingPathComponent("B\u{FC}/P1.ARW")
+        try FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: u)
+        let line = HandOff(name: "A", homes: [root]).lightroomJob().split(separator: "\n")[1].split(separator: "\t")
+        #expect(line.count == 3 && line[1] == line[2] && !line[1].utf8.elementsEqual(line[2].utf8))
+    }
+
+    @Test func lightroomGetsPhotosWithTheirFolder() throws {
+        let root = try project(), job = HandOff(name: "Hochzeit", homes: [root]).lightroomJob()
+        let lines = job.split(separator: "\n").map(String.init)
+        #expect(lines.first == "Hochzeit" && lines.count == 4 && lines.contains { $0.hasPrefix("RAW\t") && $0.hasSuffix("/RAW/P1.ARW") })
     }
 }

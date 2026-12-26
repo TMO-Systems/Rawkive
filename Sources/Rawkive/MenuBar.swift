@@ -162,34 +162,59 @@ struct CardPanelStack: View {
     var room: CGFloat = 340
     let close: () -> Void
 
-    private var cards: [CardSession] { model.sessions.filter(\.volume.isCard) }
+    private var cards: [CardSession] { model.sessions.filter { $0.volume.isCard && ($0.mounted || $0 === card.session || $0.result?.isComplete == false) } }
+    private var finished: Int { model.sessions.filter(\.volume.isCard).count - cards.count }
+    private var decision: Bool { if case .waiting = model.sync.status { true } else { false } }
 
     var body: some View {
         VStack(spacing: 0) {
-            if cards.count > 1 {
+            if decision {
+                HStack(spacing: 8) {
+                    Text(L("Shared templates: decision needed", "Gemeinsame Vorlagen: Entscheidung nötig")).font(.lexend(13))
+                    Spacer(minLength: 0)
+                    Button(L("Show", "Zeigen")) { model.showWindow() }.buttonStyle(SideButton(height: 30))
+                }.padding(.horizontal, 18).padding(.vertical, 10)
+                Line()
+            }
+            if cards.count > 1 || finished > 0 {
                 VStack(alignment: .leading, spacing: 2) {
-                    ForEach(cards.prefix(6)) { row($0) }
+                    ForEach(shown) { row($0) }
+                    if finished > 0 { Text(finished == 1 ? L("1 card finished", "1 Karte fertig") : L("\(finished) cards finished", "\(finished) Karten fertig")).font(.lexend(13)).foregroundStyle(Theme.muted).padding(.horizontal, 10).frame(height: 26) }
                     ImportAllButton().padding(.top, 8)
                 }.padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 10).frame(width: MenuBar.width, alignment: .leading)
                 Line()
             }
-            CardPanelView(session: card.session, room: max(120, room - (cards.count > 1 ? CGFloat(min(6, cards.count)) * 34 + 60 : 0)), close: close) {
+            CardPanelView(session: card.session, room: max(120, room - (cards.count > 1 || finished > 0 ? CGFloat(shown.count) * 34 + 60 : 0)), close: close) {
                 if let next = cards.first(where: { $0.mounted && $0 !== card.session }) { card.session = next } else { close() }
             }.id(card.session.id)
         }
+        // The question about a missing name has to be visible.
+        .onChange(of: cards.first(where: \.askingForName)?.id) { _, id in if let asking = cards.first(where: { $0.id == id }) { card.session = asking } }
+    }
+
+    /// At most six, and always the one below.
+    private var shown: [CardSession] {
+        let first = Array(cards.prefix(6))
+        return first.contains { $0 === card.session } ? first : first.dropLast() + [card.session]
     }
 
     private func row(_ s: CardSession) -> some View {
         Button { card.session = s } label: {
             HStack(spacing: 10) {
-                Text(s.volume.name).font(.lexend(14, .medium)).foregroundStyle(Theme.text).lineLimit(1)
+                Text(s.label).font(.lexend(14, .medium)).foregroundStyle(Theme.text).lineLimit(1)
                 Spacer(minLength: 8)
-                Text(state(s)).font(.lexend(13)).foregroundStyle(s.isBusy ? Theme.accent : Theme.muted).lineLimit(1)
+                CardState(session: s)
             }.padding(.horizontal, 10).frame(height: 32).background(s === card.session ? Theme.panel : .clear, in: RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(s === card.session ? .isSelected : [])
     }
+}
 
-    private func state(_ s: CardSession) -> String {
+/// A view of its own, so the progress of one card does not draw the settings of another one again.
+private struct CardState: View {
+    let session: CardSession
+    var body: some View { Text(text(session)).font(.lexend(13)).foregroundStyle(session.isBusy ? Theme.accent : Theme.muted).lineLimit(1) }
+
+    private func text(_ s: CardSession) -> String {
         if let r = s.result { return r.isComplete ? L("finished", "fertig") : L("not complete", "unvollständig") }
         if s.isBusy { return "\(percent(s.progress.fraction)) %" }
         if s.phase == .scanning || s.checking { return L("reading…", "wird gelesen …") }
@@ -235,11 +260,11 @@ struct CardPanelView: View {
     }
 
     private var title: String {
-        if let r = session.result { return r.isComplete ? L("All in your project.", "Alles im Projekt.") : r.cancelled ? L("Import stopped.", "Import abgebrochen.") : r.onlySecondFailed ? L("Second copy incomplete.", "Zweite Kopie unvollständig.") : L("Not everything was copied.", "Nicht alles kopiert.") }
+        if let r = session.result { return session.resultTitle(r) }
         switch session.phase {
         case .copying: return session.paused ? L("Import paused", "Import pausiert") : L("Importing", "Import läuft")
         case .comparing: return L("Comparing contents", "Inhalte werden verglichen")
-        default: return session.volume.name
+        default: return session.phase == .ready && session.nothingToDo ? L("Already saved", "Schon gesichert") : session.volume.name
         }
     }
 
@@ -255,7 +280,9 @@ struct CardPanelView: View {
         else {
             switch session.phase {
             case .scanning: EmptyView()
-            case .failed(let e): Notice(text: e, icon: "exclamationmark.triangle.fill")
+            case .failed(let e):
+                Notice(text: e, icon: "exclamationmark.triangle.fill")
+                if session.volume.blocked { PrivacyButton(height: 36) }
             case .deleting: Text(L("Deleting verified originals…", "Geprüfte Originale werden gelöscht …")).font(.lexend(14)).foregroundStyle(Theme.muted)
             case .copying, .comparing: working
             case .ready:
@@ -284,22 +311,30 @@ struct CardPanelView: View {
     @ViewBuilder private var setup: some View {
         if session.contents != nil {
             let preview = session.preview
+            Fitting(limit: room + 480) {
+                VStack(alignment: .leading, spacing: 16) {
             VStack(spacing: 8) {
                 if session.hasProject { ProjectBlock(title: "", text: $session.project, existing: $session.existingProject, profile: session.job, height: 38, missing: session.askingForName); NameNote(session: session) }
                 SelectField(text: session.job.name, height: 38) { ForEach(model.profiles) { p in Button(p.name) { session.use(p) } } }.accessibilityLabel(L("Template", "Vorlage")).accessibilityValue(session.job.name)
             }
             UnreadableNote(session: session)
+            if session.leftBehind > 0 { Text(L("Not part of this template: \(files(session.leftBehind))", "Nicht in dieser Vorlage: \(files(session.leftBehind))")).font(.lexend(13)).foregroundStyle(Theme.accent) }
             RunEditor(session: session, small: true, room: room)
             if let p = preview.problem { Notice(text: p, icon: "exclamationmark.triangle.fill") }
             else { KnownNote(session: session) }
             Toggle(L("Delete originals afterwards", "Originale danach löschen"), isOn: $session.job.deleteAfterCopy).font(.lexend(14)).disabled(session.volume.readOnly)
+                    if deletes { Text(L("Only with a verified copy. This cannot be undone.", "Nur mit geprüfter Kopie. Das ist endgültig.")).font(.lexend(13)).foregroundStyle(Theme.muted) }
             Toggle(L("Eject the card afterwards", "Karte danach auswerfen"), isOn: $session.job.ejectAfterCopy).font(.lexend(14))
+                }
+            }
             HStack(spacing: 8) {
                 Button(L("Large window", "Großes Fenster")) { openMain() }.buttonStyle(SideButton(height: 36))
                 Spacer()
-                Button(deletes ? L("Import and Delete", "Importieren und löschen") : L("Import", "Importieren")) { Task { await session.start() } }
+                if session.nothingToDo { Button(L("Eject", "Auswerfen")) { Task { await session.eject() } }.buttonStyle(MainButton(height: 36)) }
+                else { Button(deletes ? L("Import and Delete", "Importieren und löschen") : L("Import", "Importieren")) { Task { await session.start() } }
                     .buttonStyle(MainButton(height: 36)).keyboardShortcut(deletes ? nil : .defaultAction)
                     .disabled(preview.problem != nil || preview.paths.isEmpty || session.nothingToDo)
+                }
             }
         }
     }
@@ -308,18 +343,35 @@ struct CardPanelView: View {
         VStack(alignment: .leading, spacing: 6) {
             if let m = session.message { Notice(text: m, icon: "exclamationmark.triangle.fill") }
             Text(session.job.verifyCopies || session.deletion != nil ? L("Copied and verified: \(files(r.copied)). Already there: \(r.alreadyThere).", "Kopiert und geprüft: \(files(r.copied)). Schon da: \(r.alreadyThere).") : L("Copied: \(files(r.copied)). Already there: \(r.alreadyThere).", "Kopiert: \(files(r.copied)). Schon da: \(r.alreadyThere)."))
+            if r.isComplete { LeftBehindNote(session: session) }
             if !r.unreadable.isEmpty { UnreadableNote(session: session) }
             if let s = session.secondState(r) { Text(L("Second copy: ", "Zweite Kopie: ") + s).lineLimit(2).truncationMode(.middle) }
             if r.failures.count > r.secondFailures { Text(L("Not copied: \(files(r.failures.count - r.secondFailures)). Nothing was deleted.", "Nicht kopiert: \(files(r.failures.count - r.secondFailures)). Es wurde nichts gelöscht.")) }
-            if let d = session.deletion { Text(L("\(d.deleted) originals deleted, \(d.kept.count) kept.", "\(d.deleted) Originale gelöscht, \(d.kept.count) behalten.")) }
-            Text(session.mounted ? L("The card is still connected.", "Die Karte ist noch verbunden.") : L("You can remove the card now.", "Du kannst die Karte jetzt entnehmen."))
+            if let d = session.deletion { Text(L("Originals deleted: \(d.deleted), kept: \(d.kept.count).", "Originale gelöscht: \(d.deleted), behalten: \(d.kept.count).")) }
+            Text(session.cardNote(r))
+            EditorNote(session: session, height: 36)
         }.font(.lexend(14)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
         HStack(spacing: 8) {
             Button(L("Details", "Details")) { openMain() }.buttonStyle(SideButton(height: 36))
             Spacer()
-            if !r.folders.isEmpty { Button(session.homes.count > 1 ? L("Open Folders", "Ordner öffnen") : L("Open Folder", "Ordner öffnen")) { session.openFolders(); close() }.buttonStyle(MainButton(height: 36)) }
+            if !r.isComplete, session.mounted { Button(L("Import the Rest", "Rest importieren")) { Task { await session.importRest() } }.buttonStyle(MainButton(height: 36)) }
+            else if !r.folders.isEmpty {
+                if let e = session.job.openIn { Button(L("Open in \(e.title)", "In \(e.title) öffnen")) { Task { await session.prepare(e) } }.buttonStyle(SideButton(height: 36)).disabled(session.preparing) }
+                Button(session.homes.count > 1 ? L("Open Folders", "Ordner öffnen") : L("Open Folder", "Ordner öffnen")) { session.openFolders(); close() }.buttonStyle(MainButton(height: 36))
+            }
         }
     }
 
     private func openMain() { model.page = .card(session.id); model.showWindow() }
+}
+
+/// As tall as its content, up to a limit. Then it scrolls.
+struct Fitting<Content: View>: View {
+    let limit: CGFloat
+    @ViewBuilder let content: Content
+    @State private var height: CGFloat = 0
+    var body: some View {
+        ScrollView { content.background(GeometryReader { g in Color.clear.onChange(of: g.size.height, initial: true) { height = g.size.height } }) }
+            .scrollBounceBehavior(.basedOnSize).frame(height: height == 0 ? nil : min(height, limit))
+    }
 }

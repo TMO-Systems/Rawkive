@@ -1,6 +1,7 @@
 #!/bin/bash
 # Stops if something private is about to become public. Prints file names only, never the finding.
-#   --history   also checks every commit: files, messages, names and addresses
+#   --history   also checks every commit: files and messages, and the address you commit with
+# The names and addresses of other contributors are their own choice and are not checked.
 # Words that only you know can go into .git/private-words, one per line. That file never leaves your Mac.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -32,11 +33,14 @@ if [[ "${1:-}" == --history ]]; then
     for p in "$home" "$key" "$token"; do report "private content of commit ${c:0:9}" "$(git grep -alE -e "$p" "$c" -- ":!$self" | cut -d: -f2- || true)"; done
     [[ -z "$words" ]] || report "private word of commit ${c:0:9}" "$(git grep -aliE -e "$words" "$c" -- ":!$self" | cut -d: -f2- || true)"
     report "e-mail address of commit ${c:0:9}" "$(git grep -IoE -e "$mail" "$c" -- ":!$self" | grep -vE "$fine" | cut -d: -f2 || true)"
-    text="$(git log -1 --format='%an %ae %cn %ce %B' "$c")"
-    if grep -oE "$mail" <<<"$text" | grep -qvE "$fine" || grep -qE "$home|$token" <<<"$text" || { [[ -n "$words" ]] && grep -qiE "$words" <<<"$text"; }; then
+    text="$(git log -1 --format='%B' "$c" | grep -viE '^(signed-off|reported|reviewed|tested|suggested|co-authored)-by:' || true)"
+    if grep -oE "$mail" <<<"$text" | grep -qvE "$fine" || grep -qE "$home|$token" <<<"$text" || { [[ -n "$words" ]] && git log -1 --format='%an %ae %cn %ce %B' "$c" | grep -qiE "$words"; }; then
       report "private data" "the message or author of commit ${c:0:9}"
     fi
   done < <(git rev-list --all)
+  # Only on your own Mac: your next commit would publish this address.
+  own="$(git config user.email || true)"
+  if [[ -z "${CI:-}" && -n "$own" ]] && ! grep -qE "$fine" <<<"$own"; then report "private address" "git config user.email (GitHub shows your noreply address under Settings, Emails)"; fi
 fi
 if [[ $bad == 0 ]]; then echo "Nothing private found."; fi
 exit $bad

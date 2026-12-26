@@ -26,18 +26,19 @@ final class Numbering: @unchecked Sendable {
     /// Stand-ins for values while a name is turned into a search pattern.
     private static func mark(_ i: Int) -> String { String(UnicodeScalar(0xE000 + UInt32(i))!) }
 
-    /// Matches names built like the template. The number is the first group.
+    /// Matches names built like the template. The number is the group "count".
     private static func pattern(_ name: NameTemplate, _ value: (String) -> String?) -> NSRegularExpression? {
-        var parts: [String] = []
+        var parts: [String] = [], counted = false, seen: [String: Int] = [:]
         let text = name.render { key in
             let part: String
             switch FolderToken(key) {
             // Names that start with a date are not numbers.
-            case .counter: part = parts.contains { $0.hasPrefix("(") } ? "\\d+" : "(?!\\d{4}-\\d{2})(\\d{1,6})(?!\\d)"
+            case .counter: part = counted ? "[0-9]+" : "(?![0-9]{4}-[0-9]{2})(?<count>[0-9]{1,6})(?![0-9])"; counted = true
             case nil: return nil
             default:
                 guard let v = value(key) else { return nil }
-                part = v
+                // The same placeholder has the same value. Searching for it anew each time could take forever.
+                if let n = seen[key] { part = "\\k<v\(n)>" } else { seen[key] = parts.count; part = "(?<v\(parts.count)>\(v))" }
             }
             parts.append(part)
             return mark(parts.count - 1)
@@ -48,7 +49,7 @@ final class Numbering: @unchecked Sendable {
     }
 
     private static func number(_ name: String, _ r: NSRegularExpression?) -> String? {
-        guard let m = r?.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)), let g = Range(m.range(at: 1), in: name) else { return nil }
+        guard let m = r?.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)), let g = Range(m.range(withName: "count"), in: name) else { return nil }
         return String(name[g])
     }
 

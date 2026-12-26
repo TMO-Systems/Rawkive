@@ -16,6 +16,15 @@ extension AppModel {
         d.version = info("CFBundleShortVersionString"); d.build = info("CFBundleVersion"); d.language = isGerman ? "German" : "English"
         d.settings = settings; d.history = history; d.templates = profiles.count
         d.configFile = sync.file != nil; d.updates = Updates.shared.isAvailable
+        let path = Bundle.main.bundlePath
+        d.home = path.contains("/AppTranslocation/") ? .temporary : path.hasPrefix("/Applications/") ? .applications : .other
+        d.unread = sessions.filter { $0.mounted && $0.contents == nil }.map { s in
+            if case .failed = s.phase { return (.failed, .init(s.volume.url)) }
+            return (s.volume.isCard ? .reading : .notACard, .init(s.volume.url))
+        }
+        let drives = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: [.volumeIsRootFileSystemKey], options: .skipHiddenVolumes) ?? []
+        d.fixedDrives = drives.filter { (try? $0.resourceValues(forKeys: [.volumeIsRootFileSystemKey]))?.volumeIsRootFileSystem != true && Volume($0) == nil }.count
+        d.blocked = sessions.compactMap { $0.obstacle.map(Diagnostics.code) }
         d.cards = sessions.compactMap { s in s.contents.map { ($0, s.job, s.mounted ? Diagnostics.Drive(s.volume.url) : nil, s.isBusy) } }
         return d.text
     }

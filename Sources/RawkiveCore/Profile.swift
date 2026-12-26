@@ -107,6 +107,8 @@ public struct Profile: Codable, Hashable, Identifiable, Sendable {
     /// Reads every copy back and compares it. Deleting always does that.
     public var verifyCopies = true
     public var startImmediately = false
+    /// Gets the finished project after an import.
+    public var openIn: Editor?
 
     public init(name: String, folders: [FolderNode] = []) {
         self.name = name; self.folders = folders
@@ -115,7 +117,7 @@ public struct Profile: Codable, Hashable, Identifiable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, name, autoDevices, mode, basePath, categoryPaths, rules, cardPaths, folders
         case categories, excludedExtensions, skipKnown, skipAnywhere, renameEnabled, renamePattern, deleteAfterCopy, ejectAfterCopy
-        case places, verifyCopies, startImmediately, skipPreviews, secondPath
+        case places, verifyCopies, startImmediately, skipPreviews, secondPath, openIn
     }
 
     /// Missing fields keep their defaults, so profiles from older versions stay readable.
@@ -134,6 +136,8 @@ public struct Profile: Codable, Hashable, Identifiable, Sendable {
         places = try get(.places, places); skipAnywhere = try get(.skipAnywhere, skipAnywhere)
         verifyCopies = try get(.verifyCopies, verifyCopies); startImmediately = try get(.startImmediately, startImmediately)
         skipPreviews = try get(.skipPreviews, skipPreviews); secondPath = try get(.secondPath, secondPath)
+        // A newer version may know more editors.
+        openIn = try? c.decodeIfPresent(Editor.self, forKey: .openIn)
         if mode == .perCategory {
             // Older versions had one path per type, all with the same subfolders.
             for category in MediaCategory.allCases {

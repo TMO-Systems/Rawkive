@@ -4,7 +4,7 @@
 
 1. Create the update key with `.build/artifacts/sparkle/Sparkle/bin/generate_keys --account rawkive`. It prints the public key and keeps the private one in your keychain.
 2. Export the private key with `generate_keys --account rawkive -x rawkive-key` and store that file **offline in two places**. Without it, installed apps can never be updated again. Then delete the file from your Mac.
-3. In the repository settings, create the environment `release` with yourself as required reviewer. Add the private key there as the secret `SPARKLE_PRIVATE_KEY`. Add the public key as the repository variable `SPARKLE_PUBLIC_KEY`.
+3. In the repository settings, create the environment `release` with yourself as required reviewer. In a private repository, GitHub offers reviewers only in the Enterprise plan. Until the repository is public, **every pushed tag that starts with `v` publishes right away**, without a question. Add the private key there as the secret `SPARKLE_PRIVATE_KEY`. Add the public key as the repository variable `SPARKLE_PUBLIC_KEY`.
 4. Protect `main` (the job `test` must pass) and tags that start with `v`. Turn on secret scanning, push protection and private vulnerability reporting.
 
 ## Every time

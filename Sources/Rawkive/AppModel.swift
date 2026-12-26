@@ -20,7 +20,16 @@ final class AppModel {
     private(set) var lastProject: (folder: String, date: Date)?
     /// Templates with changes that are not saved yet.
     var drafts: [UUID: Profile] = [:]
-    var profiles: [Profile] { didSet { if profiles != oldValue { save(profiles, "profiles"); sync.changed() } } }
+    var profiles: [Profile] {
+        didSet {
+            guard profiles != oldValue else { return }
+            save(profiles, "profiles"); sync.changed()
+            for new in profiles {
+                guard let old = oldValue.first(where: { $0.id == new.id }), old != new else { continue }
+                for s in sessions { s.templateChanged(from: old, to: new) }
+            }
+        }
+    }
     var settings: AppSettings { didSet { if settings != oldValue { save(settings, "settings"); sync.changed() } } }
     var mac: MacSettings { didSet { if mac != oldValue { save(mac, "mac") } } }
     private(set) var history: [HistoryEntry]
@@ -64,7 +73,7 @@ final class AppModel {
     static func starterProfiles() -> [Profile] {
         let base = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask)[0].appendingPathComponent("Rawkive").path
         func make(_ name: String, _ devices: Set<DeviceKind>, _ levels: [FolderLevel]) -> Profile {
-            var p = Profile(name: name, folders: .tree(levels, folders: starterFolders()))
+            var p = Profile(name: name, folders: .tree(levels, projectName: "{date}_{project}", folders: starterFolders()))
             p.autoDevices = devices; p.basePath = base
             return p
         }
@@ -97,6 +106,8 @@ final class AppModel {
     }
 
     var defaultProfile: Profile { profiles.first { $0.id == settings.defaultProfile } ?? profiles[0] }
+    /// The card to show: the newest one that is connected.
+    var currentCard: CardSession? { sessions.last { $0.volume.isCard && $0.mounted } ?? sessions.last(where: \.volume.isCard) }
     var isBusy: Bool { sessions.contains(where: \.isBusy) }
 
     // MARK: Volumes
@@ -125,15 +136,20 @@ final class AppModel {
     private func mounted(_ url: URL, live: Bool) {
         if live { for s in sessions { s.driveChanged(url) } }
         guard let volume = Volume(url), !sessions.contains(where: { $0.mounted && $0.volume.url.path == url.path }) else { return }
-        sessions.removeAll { !$0.mounted && $0.volume.id == volume.id }
+        let before = sessions.last { !$0.mounted && $0.volume.id == volume.id && $0.result?.isComplete == false }
+        // A running import stays visible, so that it can be stopped.
+        sessions.removeAll { !$0.mounted && !$0.isBusy && $0.volume.id == volume.id }
         forgetOldProject()
         let session = CardSession(volume: volume, model: self)
+        if let before { session.resume(before) }
         sessions.append(session)
         if volume.isCard, !isBusy { page = .card(session.id) }
         guard volume.isCard else { return }
         Task {
             await session.scan(first: true)
+            if live, volume.blocked { showPanel(session) }
             guard live, session.phase == .ready else { return }
+            announce(L("Card inserted: \(volume.name)", "Karte eingesteckt: \(volume.name)"))
             if session.job.startImmediately || settings.insertAction == .copy {
                 showPanel(session)
                 // Deleting always needs a click.
@@ -147,7 +163,7 @@ final class AppModel {
             case .window: showWindow()
             case .notification:
                 await session.settle()
-                notify(title: volume.name, text: L("\(session.newFiles) new files, \(bytes(session.newBytes))", "\(session.newFiles) neue Dateien, \(bytes(session.newBytes))"), always: true)
+                notify(title: volume.name, text: L("New: \(files(session.newFiles)), \(bytes(session.newBytes))", "Neu: \(files(session.newFiles)), \(bytes(session.newBytes))"), always: true)
             }
         }
     }
@@ -162,7 +178,7 @@ final class AppModel {
 
     func dismiss(_ session: CardSession) {
         sessions.removeAll { $0.id == session.id }
-        if page == .card(session.id) { page = sessions.first(where: \.volume.isCard).map { .card($0.id) } ?? .home }
+        if page == .card(session.id) { page = currentCard.map { .card($0.id) } ?? .home }
     }
 
     // MARK: Several cards
@@ -213,16 +229,20 @@ final class AppModel {
 
     /// The next card goes on with the project of this one, because often several cards belong to one job.
     /// The folder counts and not the name, so a date in it stays the same after midnight.
-    func startOver(project: String?) {
-        nextProject = ""; nextExisting = project; pickedProfile = nil
+    func startOver(project: String?, text: String = "", template: UUID? = nil) {
+        nextProject = ""; nextExisting = project; pickedProfile = project == nil ? nil : template
         lastProject = project.map { ($0, Date()) }
-        for s in sessions where s.result == nil && !s.isBusy && s.project.isEmpty && s.existingProject == nil { s.existingProject = project }
+        for s in sessions where s.result == nil && !s.isBusy && (s.project.isEmpty || s.project == text) && s.existingProject == nil {
+            s.existingProject = project
+            if project != nil, !s.chosen, !s.isChanged, let picked = profiles.first(where: { $0.id == template }) { s.job = picked }
+        }
     }
 
     /// On another day, a new project is more likely.
     func forgetOldProject() {
         guard let last = lastProject, Date().timeIntervalSince(last.date) > 12 * 3600 else { return }
-        if nextExisting == last.folder { nextExisting = nil }
+        if nextExisting == last.folder { nextExisting = nil; pickedProfile = nil }
+        sessions.removeAll { !$0.mounted && $0.result?.isComplete == true }
         lastProject = nil
     }
 

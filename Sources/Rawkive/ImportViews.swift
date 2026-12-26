@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 
 struct HomeView: View {
     @Environment(AppModel.self) private var model
+    @State private var gone: UUID?
 
     var body: some View {
         @Bindable var model = model
@@ -22,11 +23,11 @@ struct HomeView: View {
                         VStack(alignment: .leading, spacing: 0) {
                             Heading(L("Recent imports", "Letzte Importe")).padding(.bottom, 2)
                             ForEach(Array(recent)) { e in
-                                Button { if let f = projectFolder(e) { NSWorkspace.shared.open(f) } } label: {
+                                Button { gone = nil; if let f = projectFolder(e), !showFolder(f) { gone = e.id } } label: {
                                     HStack(spacing: 16) {
                                         Text(e.project.isEmpty ? e.card : e.project).lineLimit(1).truncationMode(.middle).foregroundStyle(Theme.text)
                                         Spacer(minLength: 0)
-                                        Text(files(e.copied)).foregroundStyle(Theme.muted)
+                                        Text(gone == e.id ? L("Folder or drive is missing", "Ordner oder Laufwerk fehlt") : e.date.formatted(date: .abbreviated, time: .omitted) + ", " + files(e.copied)).foregroundStyle(gone == e.id ? Theme.accent : Theme.muted)
                                     }.frame(height: 49.5).contentShape(Rectangle())
                                 }.buttonStyle(.plain)
                                 if e.id != recent.last?.id { Line() }
@@ -53,6 +54,13 @@ struct SearchCards: View {
             Text(L("No card found.", "Keine Karte gefunden.")).font(.lexend(13)).foregroundStyle(Theme.muted).opacity(none ? 1 : 0)
         }
     }
+}
+
+/// Opens a folder in the Finder. One that macOS takes for a program is only shown, never started.
+@MainActor @discardableResult func showFolder(_ url: URL) -> Bool {
+    guard let v = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey]), v.isDirectory == true else { return false }
+    if v.isPackage == true { NSWorkspace.shared.activateFileViewerSelecting([url]); return true }
+    return NSWorkspace.shared.open(url)
 }
 
 /// The folder named after the project, or the first one files went to.
@@ -109,7 +117,7 @@ struct ProjectBlock: View {
             if !title.isEmpty { Heading(title) }
             HStack(spacing: 8) {
                 TextField("", text: Binding(get: { existing ?? text }, set: { if $0 != existing { text = $0; existing = nil } }),
-                          prompt: Text(L("e.g. Wedding Meyer", "z. B. Hochzeit Meyer")).foregroundStyle(Theme.muted))
+                          prompt: Text(L("e.g. Wedding Miller", "z. B. Hochzeit Meyer")).foregroundStyle(Theme.muted))
                     .accessibilityLabel(L("Project", "Projekt")).field(height: height)
                     .overlay { if missing { RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.accent, lineWidth: 2).allowsHitTesting(false) } }
                     .overlay(alignment: .trailing) {
@@ -125,7 +133,7 @@ struct ProjectBlock: View {
             }
             if let existing, existing == model.lastProject?.folder {
                 HStack {
-                    Text(L("Goes on with the last project", "Weiter mit dem letzten Projekt")).foregroundStyle(Theme.muted)
+                    Text(L("Goes on with the last project", "Weiter mit dem letzten Projekt") + (model.pickedProfile == profile.id ? L(", template “\(profile.name)”", ", Vorlage „\(profile.name)“") : "")).foregroundStyle(Theme.muted)
                     Spacer()
                     Button(L("New Project", "Neues Projekt")) { self.existing = nil; text = "" }.buttonStyle(QuietButton())
                 }.font(.lexend(13))
@@ -141,9 +149,18 @@ struct NameNote: View {
         if session.askingForName {
             VStack(alignment: .leading, spacing: 8) {
                 Notice(text: L("The project name is missing. Without it, the files go to “\(session.projectTitle)”.", "Der Projektname fehlt. Ohne ihn landen die Dateien in „\(session.projectTitle)“."), icon: "exclamationmark.triangle.fill")
-                Button(L("Import Without a Name", "Ohne Namen importieren")) { Task { await session.copy() } }.buttonStyle(SideButton(height: 36))
+                Button(L("Import Without a Name", "Ohne Namen importieren")) { Task { await session.startWithoutName() } }.buttonStyle(SideButton(height: 36))
             }
         }
+    }
+}
+
+struct PrivacyButton: View {
+    var height: CGFloat = 48
+    var body: some View {
+        Button(L("Open System Settings", "Systemeinstellungen öffnen")) {
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")!)
+        }.buttonStyle(MainButton(height: height))
     }
 }
 
@@ -247,7 +264,10 @@ struct CardView: View {
     private func note(_ title: String, _ text: String) -> some View {
         Page {
             CardStage(lift: 0, title: title, text: text) {
-                if screen == 1 { Button(L("Read Again", "Neu einlesen")) { Task { await session.scan(first: session.contents == nil) } }.buttonStyle(SideButton()) }
+                if screen == 1 {
+                    if session.volume.blocked { PrivacyButton() }
+                    Button(L("Read Again", "Neu einlesen")) { Task { await session.scan(first: session.contents == nil) } }.buttonStyle(SideButton())
+                }
             }
         }
     }
@@ -449,7 +469,7 @@ struct Bar: View {
         GeometryReader { g in
             Capsule().fill(Theme.empty)
             Capsule().fill(Theme.accent).frame(width: g.size.width * fraction).animation(.linear(duration: 0.25), value: fraction)
-        }.frame(height: 4).accessibilityElement().accessibilityValue("\(percent(fraction)) %")
+        }.frame(height: 4).accessibilityElement().accessibilityLabel(L("Progress", "Fortschritt")).accessibilityValue("\(percent(fraction)) %")
     }
 }
 
@@ -481,10 +501,12 @@ struct ResultView: View {
                     .accessibilityLabel(r.isComplete ? L("Import complete", "Import vollständig") : L("Import incomplete", "Import unvollständig"))
                 VStack(alignment: .leading, spacing: 32) {
                     VStack(alignment: .leading, spacing: 12) {
-                        PageTitle(r.isComplete ? L("All in your project.", "Alles im Projekt.") : r.cancelled ? L("Import stopped.", "Import abgebrochen.") : r.onlySecondFailed ? L("Second copy incomplete.", "Zweite Kopie unvollständig.") : L("Not everything was copied.", "Nicht alles kopiert."), size: 44).fixedSize(horizontal: false, vertical: true)
+                        PageTitle(session.resultTitle(r), size: 44).fixedSize(horizontal: false, vertical: true)
                         Text(explanation(r)).font(.lexend(17)).foregroundStyle(Theme.muted).lineSpacing(3).frame(maxWidth: 430, alignment: .leading).fixedSize(horizontal: false, vertical: true)
                     }
                     if let m = session.message { Notice(text: m, icon: "exclamationmark.triangle.fill") }
+                    if r.isComplete { LeftBehindNote(session: session) }
+                    EditorNote(session: session)
                     VStack(spacing: 0) {
                         Line()
                         fact(L("Project", "Projekt"), session.projectTitle)
@@ -492,7 +514,6 @@ struct ResultView: View {
                         if let s = session.secondState(r) { fact(L("Second copy", "Zweite Kopie"), s) }
                         fact(L("Already there, skipped", "Schon vorhanden, übersprungen"), files(r.alreadyThere))
                         if let d = session.deletion { fact(L("Deleted from the card", "Von der Karte gelöscht"), "\(files(d.deleted)), \(bytes(d.deletedBytes))" + (d.kept.isEmpty ? "" : L(", \(d.kept.count) kept", ", \(d.kept.count) behalten"))) }
-                        if left > 0 { fact(L("Not imported, still on the card", "Nicht importiert, noch auf der Karte"), files(left)) }
                         fact(L("Duration", "Dauer"), duration(session.clock.elapsed) + (session.speed.map { ", \(bytes($0))/s" } ?? ""))
                     }
                     let problems = r.problems + (session.deletion?.kept ?? [])
@@ -503,8 +524,11 @@ struct ResultView: View {
                         }
                     }
                     Flow(gap: 12) {
+                        if !r.isComplete, session.mounted { Button(L("Import the Rest", "Rest importieren")) { Task { await session.importRest() } }.buttonStyle(MainButton()).keyboardShortcut(.defaultAction) }
                         if !r.folders.isEmpty {
-                            Button(session.homes.count > 1 ? L("Open Project Folders", "Projektordner öffnen") : L("Open Project Folder", "Projektordner öffnen")) { session.openFolders() }.buttonStyle(MainButton()).keyboardShortcut(.defaultAction)
+                            let open = Button(session.homes.count > 1 ? L("Open Project Folders", "Projektordner öffnen") : L("Open Project Folder", "Projektordner öffnen")) { session.openFolders() }
+                            if r.isComplete { open.buttonStyle(MainButton()).keyboardShortcut(.defaultAction) } else { open.buttonStyle(SideButton()) }
+                            ForEach(Editor.allCases.filter { $0.app != nil }) { e in Button(L("Open in \(e.title)", "In \(e.title) öffnen")) { Task { await session.prepare(e) } }.buttonStyle(SideButton()).disabled(session.preparing) }
                         }
                         if !r.folders.isEmpty { OpenWithButton(session: session) }
                         if session.mounted { Button(L("Eject", "Auswerfen")) { Task { await session.eject() } }.buttonStyle(SideButton()) }
@@ -516,20 +540,20 @@ struct ResultView: View {
     }
 
     private var compared: Bool { session.job.verifyCopies || session.deletion != nil }
-    private var left: Int { (session.contents?.files.filter { !session.job.includes($0) }.count ?? 0) + (session.contents?.unknownFiles.count ?? 0) }
 
     private func explanation(_ r: CopyResult) -> String {
         var parts: [String] = []
         if r.isComplete {
-            if session.everythingVerified { parts.append(L("Every photo, video and audio file on this card has \(session.job.second == nil ? "a verified copy" : "two verified copies"). You can format it in the camera.", "Alle Fotos, Videos und Tonaufnahmen dieser Karte sind \(session.job.second == nil ? "" : "doppelt ")geprüft gesichert. Du kannst sie in der Kamera formatieren.")) }
+            if session.everythingVerified { parts.append(L("Every photo, video and audio file on this card has \(session.job.second == nil ? "a verified copy" : "two verified copies").", "Alle Fotos, Videos und Tonaufnahmen dieser Karte sind \(session.job.second == nil ? "" : "doppelt ")geprüft gesichert.")) }
             else if r.copied > 0 { parts.append(compared ? L("Every copied file was compared with the original on the card.", "Jede kopierte Datei wurde mit dem Original auf der Karte verglichen.") : L("The copies were not compared with the originals.", "Die Kopien wurden nicht mit den Originalen verglichen.")) }
         } else {
             if !r.unreadable.isEmpty { parts.append(L("Parts of the card could not be read. Do not erase it.", "Teile der Karte waren nicht lesbar. Lösche oder formatiere sie nicht.")) }
             let second = r.secondFailures
             if !r.cancelled, second > 0 { parts.append(L("The second copy is missing for \(files(second)). The first copy is fine.", second == 1 ? "Bei 1 Datei fehlt die zweite Kopie. Die erste ist in Ordnung." : "Bei \(second) Dateien fehlt die zweite Kopie. Die erste ist in Ordnung.") + (second == r.failures.count ? L(" Nothing was deleted from the card.", " Von der Karte wurde nichts gelöscht.") : "")) }
+            if session.mounted, r.cancelled || !r.failures.isEmpty { parts.append(L("“Import the Rest” skips finished files.", "„Rest importieren“ überspringt fertige Dateien.")) }
             if r.cancelled || r.failures.count > second { parts.append(r.cancelled ? L("Files that are already copied stay in the project.", "Bereits kopierte Dateien bleiben im Projekt.") : L("Not copied: \(files(r.failures.count - second)). Nothing was deleted from the card.", "Nicht kopiert: \(files(r.failures.count - second)). Von der Karte wurde nichts gelöscht.")) }
         }
-        parts.append(session.mounted ? L("The card is still connected.", "Die Karte ist noch verbunden.") : L("You can remove the card now.", "Du kannst die Karte jetzt entnehmen."))
+        parts.append(session.cardNote(r))
         return parts.joined(separator: " ")
     }
 

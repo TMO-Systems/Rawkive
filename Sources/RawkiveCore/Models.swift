@@ -19,6 +19,12 @@ public struct FileStamp: Equatable, Sendable {
     public let size: Int64
     public let modifiedSeconds: Int
     public let modifiedNanoseconds: Int
+    /// Also changes if a program edits the file and puts the old time back. Not part of ==, because labels change it, too.
+    let changed: [Int]
+
+    public static func == (a: FileStamp, b: FileStamp) -> Bool {
+        (a.device, a.inode, a.size, a.modifiedSeconds, a.modifiedNanoseconds) == (b.device, b.inode, b.size, b.modifiedSeconds, b.modifiedNanoseconds)
+    }
 
     public init?(_ url: URL) {
         var s = stat()
@@ -28,6 +34,7 @@ public struct FileStamp: Equatable, Sendable {
         size = s.st_size
         modifiedSeconds = s.st_mtimespec.tv_sec
         modifiedNanoseconds = s.st_mtimespec.tv_nsec
+        changed = [s.st_ctimespec.tv_sec, s.st_ctimespec.tv_nsec]
     }
 }
 
@@ -57,12 +64,16 @@ public struct MediaFile: Identifiable, Hashable, Sendable {
     }
 }
 
+/// Where the date of a recording was found. Dates of the file system depend on the clock and the format of the card.
+public enum DateSource: String, Sendable { case contents = "in the file", name = "file name", fileSystem = "file system" }
+
 /// Recordings that belong together and are never separated.
 public struct MediaGroup: Identifiable, Sendable {
     public var id: String { key }
     public let key: String
     public var files: [MediaFile]
     public var date: Date
+    public var dateSource = DateSource.fileSystem
     public var camera: String?
     /// Pictures of one panorama or hyperlapse. They stay together in a folder of this name.
     public var set: String?
@@ -84,6 +95,8 @@ public struct CardContents: Sendable {
     public var model: String?
     /// Folders and files that could not be read. A scan with errors is incomplete.
     public var unreadable: [String]
+    /// Files that cameras and systems make for themselves, by extension. They are neither copied nor listed.
+    public var ignored: [String: Int] = [:]
 
     public var files: [MediaFile] { groups.flatMap(\.files) }
     public var totalBytes: Int64 { files.reduce(0) { $0 + $1.size } }

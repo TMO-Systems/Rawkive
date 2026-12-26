@@ -29,6 +29,7 @@ cp LICENSE "$APP/Contents/Resources/" 2>/dev/null || true
 cp .build/checkouts/Sparkle/LICENSE "$APP/Contents/Resources/Sparkle-LICENSE.txt"
 mkdir -p "$APP/Contents/Resources/Fonts"
 cp assets/fonts/* "$APP/Contents/Resources/Fonts/"
+ditto assets/lightroom/Rawkive.lrplugin "$APP/Contents/Resources/Rawkive.lrplugin"
 icons="$(mktemp -d)"
 swift scripts/make-icon.swift assets/rawkive-app-icon.svg "$icons/Rawkive.iconset"
 iconutil -c icns "$icons/Rawkive.iconset" -o "$APP/Contents/Resources/Rawkive.icns"
@@ -41,13 +42,17 @@ for l in de en; do
 done
 plutil -lint -s "$APP/Contents/Info.plist"
 
-# Sign from the inside out. A real identity also gets the hardened runtime that notarization needs.
-opts=(--force --sign "$SIGN_IDENTITY"); [[ "$SIGN_IDENTITY" != "-" ]] && opts+=(--options runtime --timestamp)
+# Sign from the inside out. The hardened runtime keeps other programs from loading their code into Rawkive.
+opts=(--force --sign "$SIGN_IDENTITY" --options runtime); own=()
+if [[ "$SIGN_IDENTITY" != "-" ]]; then opts+=(--timestamp); else
+  # Without an Apple account, nothing tells macOS that Rawkive and Sparkle come from the same maker.
+  own=(--entitlements scripts/ad-hoc.entitlements)
+fi
 fw="$APP/Contents/Frameworks/Sparkle.framework"
 for part in XPCServices/Installer.xpc XPCServices/Downloader.xpc Autoupdate Updater.app; do
   codesign "${opts[@]}" --preserve-metadata=entitlements "$fw/Versions/B/$part"
 done
 codesign "${opts[@]}" "$fw"
-codesign "${opts[@]}" "$APP"
+codesign "${opts[@]}" ${own[@]+"${own[@]}"} "$APP"
 codesign --verify --deep --strict "$APP"
 echo "Built $APP $VERSION ($BUILD)"

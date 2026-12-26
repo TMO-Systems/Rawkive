@@ -12,7 +12,7 @@ jobs:
   release:
     runs-on: macos-26
     timeout-minutes: 40
-    # Waits for the approval of a maintainer. Only this environment knows the update key.
+    # Waits for the approval of a maintainer once the repository is public. Only this environment knows the update key.
     environment: release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -46,5 +46,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         # "latest" never points to a test version, so installed apps do not get it.
         run: |
+          # Without these files a crash report has no line numbers.
+          mkdir -p dist/symbols; for a in arm64 x86_64; do ditto ".build/$a-apple-macosx/release/Rawkive.dSYM" "dist/symbols/$a.dSYM"; done
+          ditto -c -k --keepParent dist/symbols "dist/symbols-for-developers-${GITHUB_REF_NAME#v}.zip"
           kind=(); [[ "$GITHUB_REF_NAME" == *-* ]] && kind=(--prerelease)
-          gh release create "$GITHUB_REF_NAME" dist/release/*.zip dist/release/appcast.xml --repo "$GITHUB_REPOSITORY" --verify-tag --title "Rawkive ${GITHUB_REF_NAME#v}" --notes-file notes.md ${kind[@]+"${kind[@]}"}
+          gh release create "$GITHUB_REF_NAME" dist/release/*.zip dist/release/appcast.xml dist/symbols-for-developers-*.zip --repo "$GITHUB_REPOSITORY" --verify-tag --title "Rawkive ${GITHUB_REF_NAME#v}" --notes-file notes.md ${kind[@]+"${kind[@]}"}

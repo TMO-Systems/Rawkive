@@ -80,23 +80,31 @@ public struct SharedConfig: Codable, Equatable, Sendable {
 
     /// Changes that decide about the safety of recordings. A shared file must not make them unnoticed.
     public enum Risk: Equatable, Sendable {
-        case destination(template: String, path: String), deletes(template: String), starts(template: String), unchecked(template: String), noSecondCopy(template: String), copiesRightAway
+        case destination(template: String, path: String), secondCopy(template: String, path: String), deletes(template: String), starts(template: String), unchecked(template: String), noSecondCopy(template: String), leavesOut(template: String, types: String), copiesRightAway
     }
 
     public static func risks(from mine: SharedConfig, to new: SharedConfig) -> [Risk] {
         let known = Set(mine.profiles.flatMap(\.destinations))
         var result: [Risk] = []
+        // A template with a second copy could be replaced by one without it that only has the same name.
+        let lost = mine.profiles.contains { m in !m.secondPath.isEmpty && !new.profiles.contains { $0.id == m.id } }
         for p in new.profiles {
             let old = mine.profiles.first { $0.id == p.id }
             var seen = known
-            for path in p.destinations where seen.insert(path).inserted { result.append(.destination(template: p.name, path: path)) }
+            for path in p.destinations where seen.insert(path).inserted { result.append(path == p.secondPath ? .secondCopy(template: p.name, path: path) : .destination(template: p.name, path: path)) }
             if p.deleteAfterCopy, old?.deleteAfterCopy != true { result.append(.deletes(template: p.name)) }
             if p.startImmediately, old?.startImmediately != true { result.append(.starts(template: p.name)) }
             if !p.verifyCopies, old?.verifyCopies != false { result.append(.unchecked(template: p.name)) }
-            if p.secondPath.isEmpty, old?.secondPath.isEmpty == false { result.append(.noSecondCopy(template: p.name)) }
+            if p.secondPath.isEmpty, old?.secondPath.isEmpty == false || old == nil && lost { result.append(.noSecondCopy(template: p.name)) }
+            if let old {
+                let types = old.categories.subtracting(p.categories).map(\.rawValue) + p.excludedExtensions.filter { !old.excludedExtensions.contains($0) }
+                if !types.isEmpty { result.append(.leavesOut(template: p.name, types: types.sorted().joined(separator: ", "))) }
+            }
         }
         if new.settings.insertAction == .copy, mine.settings.insertAction != .copy { result.append(.copiesRightAway) }
-        return result
+        // What deletes comes first.
+        func weight(_ r: Risk) -> Int { switch r { case .deletes: 0; case .unchecked, .noSecondCopy, .leavesOut: 1; default: 2 } }
+        return result.enumerated().sorted { (weight($0.element), $0.offset) < (weight($1.element), $1.offset) }.map(\.element)
     }
 
     public enum FileError: Error, Equatable { case folderMissing, unreadable, newerVersion }
@@ -109,7 +117,11 @@ public struct SharedConfig: Codable, Equatable, Sendable {
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         var data: Data?, problem: NSError?
         // Waits until a cloud service has finished with the file, and downloads it if needed.
-        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &problem) { data = try? Data(contentsOf: $0) }
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &problem) {
+            // Real files have a few kilobytes.
+            guard let size = FileStamp($0.canonical)?.size, size < 5_000_000 else { return }
+            data = try? Data(contentsOf: $0)
+        }
         guard let data else { throw FileError.unreadable }
         struct Header: Decodable { let version: Int }
         if let h = try? JSONDecoder().decode(Header.self, from: data), h.version > currentVersion { throw FileError.newerVersion }

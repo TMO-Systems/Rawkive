@@ -224,7 +224,7 @@ struct SideButton: ButtonStyle {
             configuration.label.font(.lexend(height < 40 ? 13 : 15, .medium)).foregroundStyle(enabled ? Theme.text : Theme.muted).lineLimit(1).fixedSize()
                 .padding(.horizontal, height / 2).frame(minHeight: height)
                 .background(over && enabled ? Theme.panel : .clear, in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(enabled ? Theme.border : Theme.line))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(enabled ? Theme.borderInput : Theme.line))
                 .contentShape(Rectangle()).scaleEffect(configuration.isPressed ? 0.98 : 1).opacity(enabled ? 1 : 0.6)
                 .animation(.easeOut(duration: 0.15), value: over)
                 .onHover { over = $0 }

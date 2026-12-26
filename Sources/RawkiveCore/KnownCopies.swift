@@ -5,7 +5,7 @@ public enum KnownCopies {
     /// Files below a folder with the same name, size and time as a file on the card, by `MediaFile.ledgerKey`.
     /// Several can match, for example from two cameras of the same model.
     public static func search(_ root: URL, for files: [MediaFile], card: URL, cancel: CancelToken) throws -> [String: [String]] {
-        let names = Set(files.map { $0.name.lowercased() }), keys = Set(files.map(\.ledgerKey)), card = card.canonical.path
+        let names = Set(files.map { $0.name.lowercased() }), keys = Dictionary(grouping: files) { "\($0.name.lowercased())|\($0.size)" }.mapValues { Array(Set($0.map { Int($0.modified.timeIntervalSince1970) })) }, card = card.canonical.path
         var found: [String: [String]] = [:]
         let walker = FileManager.default.enumerator(at: root.canonical, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles, .skipsPackageDescendants]) { _, _ in true }
         while let url = walker?.nextObject() as? URL {
@@ -13,10 +13,16 @@ public enum KnownCopies {
             if url.path == card { walker?.skipDescendants(); continue }
             let name = url.lastPathComponent.lowercased()
             guard names.contains(name), let s = FileStamp(url) else { continue }
-            let key = "\(name)|\(s.size)|\(s.modifiedSeconds)"
-            if keys.contains(key) { found[key, default: []].append(url.path) }
+            for time in keys["\(name)|\(s.size)"] ?? [] where sameTime(time, s.modifiedSeconds, exact: FileIO.isDataless(url)) { found["\(name)|\(s.size)|\(time)", default: []].append(url.path) }
         }
         return found
+    }
+
+    /// FAT keeps every second second, and cards store local time: after a clock change or a flight all times move by whole quarter hours.
+    /// Samples of the contents are compared afterwards. Cloud files have none, so they need the same time.
+    static func sameTime(_ a: Int, _ b: Int, exact: Bool) -> Bool {
+        let d = abs(a - b)
+        return d <= 1 || !exact && d <= 26 * 3600 && min(d % 900, 900 - d % 900) <= 1
     }
 
     /// The main folders that files of this card go to.

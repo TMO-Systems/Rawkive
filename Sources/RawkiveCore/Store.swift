@@ -15,12 +15,14 @@ public struct HistoryEntry: Codable, Identifiable, Sendable {
     public var folders: [String]
     public var failures: [FileFailure]
     public var cancelled: Bool
+    /// How long it took, without pauses. Missing in older entries.
+    public var seconds: Double?
 
     public init(kind: Kind, card: String, profile: String = "", project: String = "", copied: Int = 0, alreadyThere: Int = 0,
-                deleted: Int = 0, bytes: Int64 = 0, folders: [String] = [], failures: [FileFailure] = [], cancelled: Bool = false) {
+                deleted: Int = 0, bytes: Int64 = 0, folders: [String] = [], failures: [FileFailure] = [], cancelled: Bool = false, seconds: Double? = nil) {
         self.kind = kind; self.card = card; self.profile = profile; self.project = project; self.copied = copied
         self.alreadyThere = alreadyThere; self.deleted = deleted; self.bytes = bytes; self.folders = folders
-        self.failures = failures; self.cancelled = cancelled
+        self.failures = failures; self.cancelled = cancelled; self.seconds = seconds
     }
 }
 

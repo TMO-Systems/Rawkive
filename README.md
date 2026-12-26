@@ -39,11 +39,11 @@
 - Reads every copy back from the drive and compares it by SHA-256. Existing files are never replaced.
 - Writes a second copy to another drive in the same pass and checks it as well.
 - Deletes originals only if you want it, and only with verified copies on another drive. Off by default.
-- Compares a card with any folders by content, so renamed files are found too.
+- Compares a card with folders of your choice by content, so renamed files are found too.
 
 **Your order**
 - Sorts by project, date, camera and file type. You build the folders as a tree, with placeholders and numbers that count up by themselves.
-- Sends file types, devices or cards to places of their own.
+- Sends certain file types, devices or cards to folders of their own.
 - Every setting can be changed for a single import.
 
 **Less work**
@@ -51,6 +51,7 @@
 - Skips what is already there.
 - Keeps together what belongs together: RAW + JPG, flight data, previews and both lenses of a 360° recording.
 - Takes several cards one after the other and waits in the background if you like.
+- Hands the finished project over to Lightroom Classic or DaVinci Resolve, in the order of your folders.
 - Shares templates between your Macs through one file, for example in a cloud drive.
 
 | Choose folders per template | Everything verified |
@@ -62,15 +63,15 @@
 You need macOS 14 or later, on Apple silicon or Intel.
 
 1. Download `Rawkive-….zip` from the [latest release](https://github.com/TMO-Systems/Rawkive/releases/latest), open it and move Rawkive to Applications.
-2. Open Rawkive. macOS says it cannot check the app.
-3. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
+2. Open Rawkive. macOS says it cannot check the app. Click **Done**, not **Move to Trash**.
+3. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. Confirm with your password and **Open**.
 
 > [!NOTE]
 > Steps 2 and 3 are needed once, because Rawkive is not notarized by Apple yet. Download it only from this page.
 
 After that, Rawkive updates itself. macOS may ask again for access to memory cards after an update.
 
-**Uninstall:** switch off **Start at login** in the settings, quit Rawkive and move it to the trash. To remove templates and history too, delete `~/Library/Application Support/Rawkive`.
+**Uninstall:** switch off **Start at login** in the settings, quit Rawkive and move it to the trash. To remove templates and history too, delete `~/Library/Application Support/Rawkive`. If you use Lightroom Classic, remove its plug-in in the settings of Rawkive first.
 
 ## How to use it
 
@@ -105,7 +106,12 @@ It has to show up as a drive in Finder. If it does not, use a card reader.
 No. Name, size, time and samples of the contents all have to match.
 
 **What happens to files Rawkive does not know?**
-They are listed, stay on the card and are never deleted.
+They stay on the card and are never deleted. Rawkive tells you how many there are. It says nothing about small files that cameras make for themselves, such as DAT, BIN, LOG or TXT.
+
+**How do I get a project into Lightroom Classic or DaVinci Resolve?**
+Choose the app next to the import or in the template, or click it in the result.
+- *Lightroom Classic:* photos and videos appear in the open catalog, with one collection per folder. The files stay where they are. This needs a small plug-in, and Rawkive asks before it adds it.
+- *DaVinci Resolve:* Rawkive opens it and shows the project folder. In a project, go to the **Cut** page and click **Import Media Folder**. The free version is enough.
 
 **The menu bar icon is hidden. How do I open Rawkive?**
 Start it again from Spotlight or the Applications folder.
@@ -114,7 +120,7 @@ Start it again from Spotlight or the Applications folder.
 Yes, without any cost.
 
 **Something does not work.**
-Open **Settings → Help → Show Diagnostics**, copy the report and paste it into a [new issue](https://github.com/TMO-Systems/Rawkive/issues/new/choose). It holds versions and counts, but no names or paths.
+Leave the card connected, open **Settings → Help → Show Diagnostics** and click **Report on GitHub**. Paste the report into the form. It holds versions and counts, but no names or paths. You need a free GitHub account.
 
 ## Privacy
 
@@ -133,6 +139,8 @@ open dist/Rawkive.app
 ```
 
 `scripts/build-app.sh` does everything the finished app needs: icon, fonts, translations and signature. To work in Xcode, open `Package.swift`.
+
+If you already use Rawkive, this build works with your real templates. [Start it with settings of its own](docs/DEVELOPMENT.md#run-a-test-version) instead.
 
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) explains how the code is built, how to test without a real card and how to add a camera or a file type.
 

@@ -59,6 +59,11 @@ struct TemplatesView: View {
                         SecondCopyField(profile: p)
                         Text(L("Writes every file to a second drive in the same pass, with the same folders.", "Schreibt jede Datei im selben Durchgang auf ein zweites Laufwerk, mit denselben Ordnern.")).font(.lexend(13)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                     }.id(id)
+                    VStack(alignment: .leading, spacing: 12) {
+                        Heading(L("Afterwards open the project with", "Danach Projekt öffnen mit"))
+                        EditorField(editor: p.openIn, height: 48)
+                        if let e = p.wrappedValue.openIn { Text(e == .resolve ? L("Opens DaVinci Resolve and shows the project folder. There you import it with one click, folders included.", "Öffnet DaVinci Resolve und zeigt den Projektordner. Dort importierst du ihn mit einem Klick samt Unterordnern.") : L("Adds the photos to the open catalog, with one collection per folder. They stay where they are.", "Nimmt die Fotos in den geöffneten Katalog auf, mit einer Sammlung je Ordner. Sie bleiben, wo sie sind.")).font(.lexend(13)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true) }
+                    }.id(id)
                     FileNameEditor(profile: p, sample: sample)
                     VStack(alignment: .leading, spacing: 0) {
                         Heading(L("When a card is inserted", "Beim Einstecken einer Karte")).padding(.bottom, 4)

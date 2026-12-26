@@ -5,8 +5,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        This page is public. Please leave out names of clients, projects and people.
-        Diese Seite ist öffentlich. Bitte nenne keine Namen von Kunden, Projekten oder Personen.
+        This page is public. Please leave out names of clients, projects and people, also in pictures.
+        Diese Seite ist öffentlich. Bitte nenne keine Namen von Kunden, Projekten oder Personen, auch nicht auf Bildern.
   - type: dropdown
     id: loss
     attributes:
@@ -17,26 +17,67 @@ body:
         - "Yes / Ja"
         - "Not sure / Weiß nicht"
     validations: { required: true }
+  - type: dropdown
+    id: topic
+    attributes:
+      label: What is it about? / Worum geht es?
+      options:
+        - "Card or camera is not recognized / Karte oder Kamera wird nicht erkannt"
+        - "Files are missing or were skipped / Dateien fehlen oder wurden übersprungen"
+        - "Wrong folder, name or date / Falscher Ordner, Name oder falsches Datum"
+        - "Copying stops or reports errors / Kopieren bricht ab oder meldet Fehler"
+        - "Second copy or network drive / Zweite Kopie oder Netzlaufwerk"
+        - "Slow / Langsam"
+        - "Rawkive crashes or does not open / Rawkive stürzt ab oder öffnet sich nicht"
+        - "Installation or update / Installation oder Update"
+        - "Something else / Etwas anderes"
+    validations: { required: true }
   - type: textarea
     id: what
     attributes:
       label: What happened, and what did you expect? / Was ist passiert, und was hast du erwartet?
+      description: If you saw a message, please copy its exact words. / Falls eine Meldung kam, schreib bitte ihren genauen Wortlaut dazu.
     validations: { required: true }
   - type: textarea
     id: steps
     attributes:
-      label: Steps / Schritte
+      label: What did you do just before? / Was hast du direkt davor gemacht?
       placeholder: "1. … 2. … 3. …"
     validations: { required: true }
-  - type: input
-    id: device
+  - type: dropdown
+    id: often
     attributes:
-      label: Camera, drone or recorder, and card reader / Kamera, Drohne oder Rekorder und Kartenleser
+      label: How often does it happen? / Wie oft passiert es?
+      options:
+        - "Every time / Jedes Mal"
+        - "Sometimes / Manchmal"
+        - "Once so far / Bisher einmal"
     validations: { required: true }
   - type: textarea
     id: diagnostics
     attributes:
       label: Diagnostics / Diagnose
-      description: "Rawkive → Settings → Help → Show Diagnostics → Copy. / Rawkive → Einstellungen → Hilfe → Diagnose zeigen → Kopieren."
+      description: |
+        Leave the card and the drives connected, then: Rawkive → Settings → Help → Show Diagnostics → Copy. If Rawkive does not open, write your macOS version and the version of Rawkive here.
+        Lass Karte und Laufwerke verbunden, dann: Rawkive → Einstellungen → Hilfe → Diagnose zeigen → Kopieren. Öffnet sich Rawkive nicht, schreib hier deine Versionen von macOS und Rawkive hin.
       render: text
     validations: { required: true }
+  - type: input
+    id: device
+    attributes:
+      label: Camera, drone or recorder, and card reader / Kamera, Drohne oder Rekorder und Kartenleser
+      description: Only if it is about a card. / Nur, wenn es um eine Karte geht.
+      placeholder: "Sony A7 IV, SanDisk USB-C"
+  - type: input
+    id: target
+    attributes:
+      label: Where do the files go? / Wohin gehen die Dateien?
+      description: Built-in disk, external drive or network drive with its make and connection. / Interne Platte, externes Laufwerk oder Netzlaufwerk mit Hersteller und Verbindung.
+      placeholder: "Synology, SMB, WLAN"
+  - type: textarea
+    id: more
+    attributes:
+      label: Pictures or crash report / Bilder oder Absturzbericht
+      description: |
+        After a crash: open the app Console → Crash Reports → Rawkive, and paste the text from "Exception Type" to the end of the thread marked "Crashed".
+        Nach einem Absturz: App „Konsole“ → Absturzberichte → Rawkive. Füge den Text ab „Exception Type“ bis zum Ende des Threads mit „Crashed“ ein.

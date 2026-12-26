@@ -61,6 +61,8 @@ final class ConfigSync {
     @ObservationIgnored weak var model: AppModel?
     /// The file contents whose risky changes the user has agreed to.
     @ObservationIgnored private var approved: SharedConfig?
+    /// The file contents that the question on screen is about.
+    @ObservationIgnored private var shown: SharedConfig?
     @ObservationIgnored private var running = false
     @ObservationIgnored private var again = false
     @ObservationIgnored private var waiting: Task<Void, Never>?
@@ -115,6 +117,8 @@ final class ConfigSync {
                 let risks = SharedConfig.risks(from: mine, to: joined)
                 if !risks.isEmpty, approved != theirs {
                     // Nothing is written or taken over until the user has decided.
+                    if case .waiting = status {} else { model.notify(title: L("Shared templates", "Gemeinsame Vorlagen"), text: L("A change needs your decision. Open Rawkive.", "Eine Änderung braucht deine Entscheidung. Öffne Rawkive.")) }
+                    shown = theirs
                     status = .waiting(risks)
                     running = false
                     return
@@ -134,15 +138,15 @@ final class ConfigSync {
 
     /// Takes over what the file changes. If it changes again in the meantime, the question comes back.
     func approve() {
-        guard let file, let theirs = try? SharedConfig.read(URL(fileURLWithPath: file)) else { return }
-        approved = theirs
+        guard let shown else { return }
+        approved = shown
         Task { await sync() }
     }
 
     /// Keeps the templates of this Mac and writes them to the file.
     func reject() {
-        guard let file, let theirs = try? SharedConfig.read(URL(fileURLWithPath: file)) else { return }
-        remember(State(file: file, base: theirs))
+        guard let file, let shown else { return }
+        remember(State(file: file, base: shown))
         Task { await sync() }
     }
 
@@ -153,7 +157,7 @@ final class ConfigSync {
     func open(replaceMine: Bool = false) -> Bool {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
-        panel.message = L("Choose a Rawkive configuration", "Wähle eine Rawkive-Config")
+        panel.message = L("Choose a Rawkive configuration", "Wähle eine Rawkive-Config-Datei")
         if let file { panel.directoryURL = URL(fileURLWithPath: file).deletingLastPathComponent() }
         guard panel.runModal() == .OK, let url = panel.url else { return false }
         return use(existing: url, replaceMine: replaceMine)
@@ -227,7 +231,7 @@ final class ConfigSync {
 
     private func ask(_ theirs: SharedConfig, _ risks: [SharedConfig.Risk]) -> NSApplication.ModalResponse {
         let a = NSAlert()
-        a.messageText = L("Use this configuration?", "Diese Config verwenden?")
+        a.messageText = L("Use this configuration?", "Diese Config-Datei verwenden?")
         a.informativeText = L("It contains these templates: ", "Sie enthält diese Vorlagen: ") + theirs.profiles.map(\.name).joined(separator: ", ") + ".\n\n"
             + (risks.isEmpty ? "" : risks.map { "• " + $0.text }.joined(separator: "\n") + "\n\n")
             + L("The version that is replaced is kept as a backup.", "Was ersetzt wird, bleibt als Sicherung erhalten.")
@@ -244,7 +248,7 @@ final class ConfigSync {
         case is Missing: L("The file is no longer there. Choose it again or save a new one.", "Die Datei ist nicht mehr da. Wähle sie neu aus oder lege eine neue an.")
         case SharedConfig.FileError.folderMissing: L("The folder cannot be reached. Changes stay on this Mac and are added later.", "Der Ordner ist nicht erreichbar. Änderungen bleiben auf diesem Mac und werden später abgeglichen.")
         case SharedConfig.FileError.unreadable: L("The configuration file cannot be read. It is left untouched.", "Die Config-Datei ist nicht lesbar. Sie bleibt unverändert.")
-        case SharedConfig.FileError.newerVersion: L("The configuration was saved by a newer Rawkive. Please update Rawkive on this Mac.", "Die Config stammt von einer neueren Rawkive-Version. Bitte aktualisiere Rawkive auf diesem Mac.")
+        case SharedConfig.FileError.newerVersion: L("The configuration was saved by a newer Rawkive. Please update Rawkive on this Mac.", "Die Config-Datei stammt von einer neueren Rawkive-Version. Bitte aktualisiere Rawkive auf diesem Mac.")
         default: error.localizedDescription
         }
     }
@@ -252,12 +256,15 @@ final class ConfigSync {
 
 extension SharedConfig.Risk {
     var text: String {
-        switch self {
-        case .destination(let t, let path): L("“\(t)” copies to \(path)", "„\(t)“ kopiert nach \(path)")
-        case .deletes(let t): L("“\(t)” deletes originals after copying", "„\(t)“ löscht Originale nach dem Kopieren")
-        case .starts(let t): L("“\(t)” starts right away", "„\(t)“ startet sofort")
-        case .unchecked(let t): L("“\(t)” no longer checks copies", "„\(t)“ prüft Kopien nicht mehr")
-        case .noSecondCopy(let t): L("“\(t)” no longer makes a second copy", "„\(t)“ macht keine zweite Kopie mehr")
+        func short(_ s: String) -> String { s.count > 60 ? s.prefix(57) + "…" : s }
+        return switch self {
+        case .destination(let t, let path): L("“\(short(t))” copies to \(path)", "„\(short(t))“ kopiert nach \(path)")
+        case .secondCopy(let t, let path): L("“\(short(t))” puts its second copy in \(path)", "„\(short(t))“ legt die zweite Kopie nach \(path)")
+        case .deletes(let t): L("“\(short(t))” deletes originals after copying", "„\(short(t))“ löscht Originale nach dem Kopieren")
+        case .starts(let t): L("“\(short(t))” starts right away", "„\(short(t))“ startet sofort")
+        case .unchecked(let t): L("“\(short(t))” no longer checks copies", "„\(short(t))“ prüft Kopien nicht mehr")
+        case .noSecondCopy(let t): L("“\(short(t))” no longer makes a second copy", "„\(short(t))“ macht keine zweite Kopie mehr")
+        case .leavesOut(let t, let types): L("“\(short(t))” no longer imports: \(short(types))", "„\(short(t))“ importiert nicht mehr: \(short(types))")
         case .copiesRightAway: L("New cards are copied right away", "Neue Karten werden sofort kopiert")
         }
     }
@@ -271,13 +278,13 @@ struct ConfigQuestion: View {
         VStack(alignment: .leading, spacing: 10) {
             Notice(text: L("The configuration file wants to change something important:", "Die Config-Datei will etwas Wichtiges ändern:"), icon: "exclamationmark.shield.fill")
             VStack(alignment: .leading, spacing: 4) {
-                ForEach(Array(risks.prefix(6).enumerated()), id: \.offset) { Text($0.element.text).lineLimit(2).truncationMode(.middle) }
-                if risks.count > 6 { Text(L("and \(risks.count - 6) more", "und \(risks.count - 6) weitere")) }
+                ForEach(Array(risks.enumerated()), id: \.offset) { Text($0.element.text).fixedSize(horizontal: false, vertical: true) }
             }.font(.lexend(14)).foregroundStyle(Theme.muted)
             HStack(spacing: 8) {
                 Button(L("Take Over", "Übernehmen")) { sync.approve() }.buttonStyle(MainButton(height: 36))
-                Button(L("Keep Mine", "Meine behalten")) { sync.reject() }.buttonStyle(SideButton(height: 36)).help(L("Writes the templates of this Mac to the file", "Schreibt die Vorlagen dieses Macs in die Datei"))
+                Button(L("Keep Mine", "Meine behalten")) { sync.reject() }.buttonStyle(SideButton(height: 36))
             }
+            Text(L("“Keep Mine” changes the templates for everyone who uses this file.", "„Meine behalten“ ändert die Vorlagen für alle, die diese Datei benutzen.")).font(.lexend(13)).foregroundStyle(Theme.muted)
         }
     }
 }

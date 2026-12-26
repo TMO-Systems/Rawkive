@@ -8,7 +8,7 @@
 <p align="center"><b>Card 2 Project.</b> Eine kostenlose Mac-App, die Speicherkarten in deine Projekte kopiert und jede Kopie prüft.</p>
 
 <p align="center">
-  <a href="https://github.com/TMO-Systems/Rawkive/releases/latest">Laden</a> ·
+  <a href="https://github.com/TMO-Systems/Rawkive/releases/latest">Herunterladen</a> ·
   <a href="CHANGELOG.md">Neuerungen</a> ·
   <a href="https://github.com/TMO-Systems/Rawkive/issues/new/choose">Problem melden</a> ·
   <a href="README.md">English</a>
@@ -51,6 +51,7 @@
 - Überspringt, was schon da ist.
 - Hält zusammen, was zusammengehört: RAW + JPG, Flugdaten, Vorschauen und beide Linsen einer 360°-Aufnahme.
 - Arbeitet mehrere Karten nacheinander ab und wartet auf Wunsch im Hintergrund.
+- Übergibt das fertige Projekt an Lightroom Classic oder DaVinci Resolve, so sortiert wie deine Ordner.
 - Teilt Vorlagen über eine Datei mit deinen anderen Macs, zum Beispiel in der Cloud.
 
 | Ordner je Vorlage festlegen | Alles geprüft |
@@ -62,15 +63,15 @@
 Du brauchst macOS 14 oder neuer, auf Apple-Chip oder Intel.
 
 1. `Rawkive-….zip` von der [neuesten Version](https://github.com/TMO-Systems/Rawkive/releases/latest) laden, öffnen und Rawkive in den Ordner „Programme“ ziehen.
-2. Rawkive öffnen. macOS meldet, dass es die App nicht prüfen kann.
-3. **Systemeinstellungen → Datenschutz & Sicherheit** öffnen, nach unten scrollen und **Dennoch öffnen** klicken.
+2. Rawkive öffnen. macOS meldet, dass es die App nicht prüfen kann. Klicke auf **Fertig**, nicht auf **In den Papierkorb legen**.
+3. **Systemeinstellungen → Datenschutz & Sicherheit** öffnen, nach unten scrollen und **Dennoch öffnen** klicken. Mit deinem Passwort und **Öffnen** bestätigen.
 
 > [!NOTE]
 > Die Schritte 2 und 3 sind einmal nötig, weil Rawkive noch nicht von Apple beglaubigt ist. Lade es nur von dieser Seite.
 
 Danach aktualisiert sich Rawkive selbst. Nach einem Update kann macOS erneut nach dem Zugriff auf Speicherkarten fragen.
 
-**Entfernen:** „Beim Anmelden starten“ in den Einstellungen ausschalten, Rawkive beenden und in den Papierkorb legen. Sollen auch Vorlagen und Verlauf weg, lösche `~/Library/Application Support/Rawkive`.
+**Entfernen:** „Beim Anmelden starten“ in den Einstellungen ausschalten, Rawkive beenden und in den Papierkorb legen. Sollen auch Vorlagen und Verlauf weg, lösche `~/Library/Application Support/Rawkive`. Nutzt du Lightroom Classic, entferne vorher in den Einstellungen von Rawkive das Zusatzmodul.
 
 ## So benutzt du Rawkive
 
@@ -105,7 +106,12 @@ Sie muss im Finder als Laufwerk erscheinen. Tut sie das nicht, nimm einen Karten
 Nein. Name, Größe, Zeit und Stichproben vom Inhalt müssen übereinstimmen.
 
 **Was passiert mit Dateien, die Rawkive nicht kennt?**
-Sie werden gemeldet, bleiben auf der Karte und werden nie gelöscht.
+Sie bleiben auf der Karte und werden nie gelöscht. Rawkive zeigt dir, wie viele es sind. Kleine Dateien, die Kameras für sich selbst anlegen, etwa DAT, BIN, LOG oder TXT, erwähnt es nicht.
+
+**Wie kommt ein Projekt in Lightroom Classic oder DaVinci Resolve?**
+Wähle die App neben dem Import oder in der Vorlage, oder klicke sie im Ergebnis an.
+- *Lightroom Classic:* Fotos und Videos erscheinen im geöffneten Katalog, mit einer Sammlung je Ordner. Die Dateien bleiben, wo sie sind. Dafür braucht es ein kleines Zusatzmodul, und Rawkive fragt, bevor es das hinzufügt.
+- *DaVinci Resolve:* Rawkive öffnet es und zeigt den Projektordner. Geh dort in einem Projekt auf die Seite **Cut** und klicke auf **Import Media Folder**. Die kostenlose Version reicht.
 
 **Das Symbol in der Menüleiste ist ausgeblendet. Wie öffne ich Rawkive?**
 Starte es noch einmal über Spotlight oder den Programme-Ordner.
@@ -114,7 +120,7 @@ Starte es noch einmal über Spotlight oder den Programme-Ordner.
 Ja, kostenlos.
 
 **Etwas klappt nicht.**
-Öffne **Einstellungen → Hilfe → Diagnose zeigen**, kopiere den Text und füge ihn in eine [neue Meldung](https://github.com/TMO-Systems/Rawkive/issues/new/choose) ein, gern auf Deutsch. Er enthält Versionen und Anzahlen, aber keine Namen oder Pfade.
+Lass die Karte stecken, öffne **Einstellungen → Hilfe → Diagnose zeigen** und klicke auf **Auf GitHub melden**. Füge den Text in das Formular ein und schreib gern auf Deutsch. Er enthält Versionen und Anzahlen, aber keine Namen oder Pfade. Du brauchst ein kostenloses Konto bei GitHub.
 
 ## Datenschutz
 
@@ -133,6 +139,8 @@ open dist/Rawkive.app
 ```
 
 `scripts/build-app.sh` erledigt alles, was die fertige App braucht: Symbol, Schriften, Übersetzungen und Signatur. Für die Arbeit in Xcode öffnest du `Package.swift`.
+
+Benutzt du Rawkive schon, arbeitet diese Version mit deinen echten Vorlagen. [Starte sie besser mit eigenen Einstellungen](docs/DEVELOPMENT.de.md#testversion-starten).
 
 Wie der Code aufgebaut ist, wie du ohne echte Karte testest und wie du eine Kamera oder einen Dateityp ergänzt, steht in [docs/DEVELOPMENT.de.md](docs/DEVELOPMENT.de.md).
 

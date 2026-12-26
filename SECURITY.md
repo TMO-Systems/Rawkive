@@ -2,7 +2,9 @@
 
 Please report security problems privately: **Security → Report a vulnerability** in this repository. Do not open a public issue.
 
-Problems that can destroy recordings count as security problems, for example an original that is deleted without a verified copy.
+You lost recordings, or an original was deleted without a verified copy? Please use the normal [form](https://github.com/TMO-Systems/Rawkive/issues/new/choose) and choose "Yes" at the first question. It is read first, and others should be warned. Report it privately only if somebody could cause it on purpose, for example with a prepared card or template file.
+
+*Auf Deutsch: Sicherheitslücken bitte vertraulich melden, gern auf Deutsch. Verlorene Aufnahmen bitte über das normale Formular.*
 
 Only the latest version gets fixes. Rawkive is a spare-time project, so there is no guaranteed response time.
 

@@ -50,6 +50,7 @@ What happens during an import:
 | 3. Decide on a folder and name for every file | `PathPlanner.swift`, `FolderTree.swift`, `NameTemplate.swift`, `Numbering.swift` |
 | 4. Copy, read back, compare | `CopyEngine.swift`, `FileIO.swift` |
 | 5. Delete originals, if wanted | `CardCleaner.swift` |
+| 6. Hand the project over to another app, if wanted | `HandOff.swift`, `EditorBridge.swift`, `assets/lightroom` |
 
 `CardSession.swift` connects these steps with the screen, one session per card. `AppModel.swift` holds all sessions, templates and the history. `Profile.swift` is a template. `SharedConfig.swift` and `ConfigSync.swift` keep several Macs in step.
 
@@ -62,10 +63,23 @@ What happens during an import:
 
 ## Common changes
 
-**A file type:** add the extension in `FileTypes.swift`.
+**A file type:** add the extension in `FileTypes.swift`, and to the table in both README files if it is common. If a card can hold nothing but this type, as with recorders and cinema cameras, add it to `telling` in `CardScanner.holdsOnlyRecordings`, too. Otherwise no window opens for that card.
 
-**A camera or card layout:** `looksLikeCameraCard` in `CardScanner.swift` decides whether a drive is a card, `detectDevice` which device it is from. Add a test to the suite `Scanning` with the folders and names of the card. Empty files are enough.
+**A camera or card layout:** `looksLikeCameraCard` in `CardScanner.swift` decides whether a drive is a card, `detectDevice` which device it is from. Files of one recording with different names, such as a clip and its preview, are joined in `FileTypes.groupKey`.
+
+Tests rebuild the card with `Sandbox.put`. Names and folders are enough, except where the model is read from a file. Add what `scan` finds to the suite `Scanning`, and whether the drive counts as a card to `recordersAndCinemaCardsAreRecognized`:
+
+```swift
+@Test func tascamRecorder() throws {
+    let s = try Sandbox()
+    try s.put("SOUND/TASCAM_0001.wav")
+    #expect(CardScanner.looksLikeCameraCard(s.card))
+    #expect(try CardScanner.scan(s.card).device == .recorder)
+}
+```
 
 **A setting of a template:** add it to `Profile` with a default value, to `CodingKeys` and to `init(from:)`. Older files then stay readable. If it can put recordings at risk, add it to `SharedConfig.risks`, too.
+
+A build of your own never updates itself and calls itself version 0.0.0. While building, warnings about missing `.pcm` files are harmless.
 
 **A text:** write it as `L("English", "Deutsch")` right where it is used.

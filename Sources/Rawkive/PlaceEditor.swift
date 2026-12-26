@@ -303,7 +303,7 @@ struct PlaceEditor: View {
         if let card {
             PathField(path: Binding(get: { profile.cardPaths[card.id] ?? "" }, set: { profile.cardPaths[card.id] = $0.isEmpty ? nil : $0 }), empty: L("“\(card.name)” like everything else", "„\(card.name)“ wie alles andere"), start: profile.basePath, clearable: true, height: fieldHeight)
         } else {
-            Text(L("Insert the card, choose its folder there and save it to the template. Saved cards: \(profile.cardPaths.count)", "Leg die Karte ein, wähle dort ihren Ordner und speichere ihn in der Vorlage. Gespeicherte Karten: \(profile.cardPaths.count)")).font(.lexend(13)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+            Text(L("Insert the card, choose its folder there and save it to the template. Saved cards: \(profile.cardPaths.count)", "Steck die Karte ein, wähle dort ihren Ordner und speichere ihn in der Vorlage. Gespeicherte Karten: \(profile.cardPaths.count)")).font(.lexend(13)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -426,7 +426,7 @@ struct TargetTree: View {
             Image(systemName: "arrow.turn.down.right").font(.system(size: 9)).foregroundStyle(Theme.border)
             Text(name).font(.lexend(small ? 12 : 13, .medium)).foregroundStyle(used ? Theme.text : Theme.muted).lineLimit(1).truncationMode(.middle).layoutPriority(1)
             Spacer(minLength: 4)
-            Text(files.map(count) ?? (used || session.overview.isEmpty ? "" : L("nothing on this card", "nichts auf dieser Karte"))).font(.lexend(12)).foregroundStyle(files == nil ? Theme.idle : Theme.muted).lineLimit(1).truncationMode(.tail)
+            Text(files.map(count) ?? (used || session.overview.isEmpty ? "" : L("stays empty", "bleibt leer"))).font(.lexend(12)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.tail)
         }.padding(.leading, 10 + CGFloat(depth) * (small ? 14 : 18)).frame(height: small ? 23 : 28).accessibilityElement(children: .combine)
     }
     private func count(_ files: [MediaCategory: Int]) -> String { (MediaCategory.recordings + [.sidecar]).compactMap { c in files[c].map { "\(c.kindTitle) (\($0))" } }.joined(separator: ", ") }
@@ -441,7 +441,7 @@ struct KnownNote: View {
         if !session.skipped.isEmpty, let total = session.contents?.files.filter(session.job.includes).count {
             VStack(alignment: .leading, spacing: 8) {
                 Notice(text: text(total), icon: "checkmark.circle.fill").help(session.skipped.values.min() ?? "")
-                if !hideButton { Button(session.newFiles == 0 ? L("Import Anyway", "Trotzdem importieren") : L("Import All \(total)", "Alle \(total) importieren")) { Task { await session.start(again: true) } }.buttonStyle(SideButton(height: 36))
+                if !hideButton { Button(session.newFiles == 0 ? L("Import Anyway", "Trotzdem importieren") : L("Copy Existing Ones Again", "Vorhandene noch einmal kopieren")) { Task { await session.start(again: true) } }.buttonStyle(SideButton(height: 36))
                     .help(L("Copies them into the folders of this template once more. Nothing is replaced.", "Kopiert sie noch einmal in die Ordner dieser Vorlage. Ersetzt wird nichts.")) }
             }
         }
@@ -491,6 +491,10 @@ struct RunEditor: View {
                 if s.isEnough { Text(room(s)).font(.lexend(13)).foregroundStyle(Theme.muted) }
                 else { Notice(text: L("Not enough space. ", "Zu wenig Speicherplatz. ") + room(s), icon: "exclamationmark.triangle.fill") }
             }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(L("Afterwards open the project with", "Danach Projekt öffnen mit")).font(.lexend(13, .medium))
+                EditorField(editor: $session.job.openIn, height: small ? 36 : 48)
+            }
             HStack(spacing: 16) {
                 Button { withAnimation(.easeInOut(duration: 0.25)) { open.toggle() } } label: {
                     HStack(spacing: 6) {
@@ -501,7 +505,7 @@ struct RunEditor: View {
                 Spacer(minLength: 0)
                 if session.isChanged {
                     Button(L("Reset", "Zurücksetzen")) { if let p = model.profiles.first(where: { $0.id == session.job.id }) { session.use(p) } }
-                    Button(L("Save", "Speichern")) { model.saveJob(session.job) }.help(L("Save to the template", "In der Vorlage speichern"))
+                    Button(L("Save to Template", "In Vorlage speichern")) { model.saveJob(session.job) }
                 }
             }.buttonStyle(QuietButton()).font(.lexend(13)).lineLimit(1)
             if open {

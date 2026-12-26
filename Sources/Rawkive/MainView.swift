@@ -40,7 +40,7 @@ private struct Sidebar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Wordmark().padding(.leading, 12).padding(.bottom, 28)
-            row("Import", Artwork.navImport, importing) { model.page = model.sessions.first(where: \.volume.isCard).map { .card($0.id) } ?? .home }
+            row("Import", Artwork.navImport, importing) { model.page = model.currentCard.map { .card($0.id) } ?? .home }
             // One card needs no list. Several cards and other drives do.
             if model.sessions.count > 1 || model.sessions.contains(where: { !$0.volume.isCard }) {
                 ForEach(model.sessions) { card($0) }
@@ -73,7 +73,7 @@ private struct Sidebar: View {
     private func card(_ s: CardSession) -> some View {
         HStack(spacing: 8) {
             Button { model.page = .card(s.id) } label: {
-                Text(s.volume.name).font(.lexend(14)).lineLimit(1).frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                Text(s.label).font(.lexend(14)).lineLimit(1).frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
                     .foregroundStyle(model.page == .card(s.id) ? Theme.text : Theme.muted).contentShape(Rectangle())
             }.buttonStyle(QuietButton())
             if s.result?.isComplete == true { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.accent).accessibilityLabel(L("Finished", "Fertig")) }
@@ -138,7 +138,7 @@ struct HistoryView: View {
             }.buttonStyle(.plain)
             if open == e.id {
                 VStack(alignment: .leading, spacing: 8) {
-                    ForEach(e.folders, id: \.self) { f in Button(shortPath(f)) { NSWorkspace.shared.open(URL(fileURLWithPath: f)) }.buttonStyle(QuietButton()) }
+                    ForEach(e.folders, id: \.self) { f in Button(shortPath(f)) { showFolder(URL(fileURLWithPath: f)) }.buttonStyle(QuietButton()) }
                     FailureRows(list: e.failures)
                 }.font(.lexend(13)).padding(.leading, 36).padding(.bottom, 16)
             }
@@ -152,7 +152,7 @@ struct HistoryView: View {
         if e.deleted > 0 { parts.append(L("\(e.deleted) deleted from card", "\(e.deleted) von der Karte gelöscht")) }
         parts.append(bytes(e.bytes))
         if e.cancelled { parts.append(L("stopped", "abgebrochen")) }
-        if !e.failures.isEmpty { parts.append(L("\(e.failures.count) problems", "\(e.failures.count) Probleme")) }
+        if !e.failures.isEmpty { parts.append(e.failures.count == 1 ? L("1 problem", "1 Problem") : L("\(e.failures.count) problems", "\(e.failures.count) Probleme")) }
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }

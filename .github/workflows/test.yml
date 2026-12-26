@@ -10,8 +10,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   test:
-    # Always a throwaway GitHub machine. This repository is public, so a pull request
-    # from a stranger must never run on a private Mac.
+    # Always a throwaway GitHub machine. Once this repository is public, a pull request
+    # from a stranger can run anything. It must never run on a private Mac.
     runs-on: macos-26
     timeout-minutes: 20
     steps:

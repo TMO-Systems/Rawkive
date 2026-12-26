@@ -13,8 +13,19 @@ enum FileIO {
         let fd = open(url.path, O_RDONLY | O_NOFOLLOW)
         guard fd >= 0 else { throw fail(url.path) }
         defer { close(fd) }
+        dropCache(fd)
         _ = fcntl(fd, F_NOCACHE, 1)
-        return try stream(fd, path: url.path, cancel: cancel) { progress(Int64($0.count)) }
+        return try stream(fd, path: url.path, cancel: cancel, progress: progress)
+    }
+
+    /// F_NOCACHE still uses pages that another program left in memory. Writes them to the drive and forgets them.
+    private static func dropCache(_ fd: Int32) {
+        var s = stat()
+        guard fstat(fd, &s) == 0, s.st_size > 0 else { return }
+        _ = fsync(fd)
+        guard let m = mmap(nil, Int(s.st_size), PROT_READ, MAP_SHARED, fd, 0), m != MAP_FAILED else { return }
+        msync(m, Int(s.st_size), MS_INVALIDATE)
+        munmap(m, Int(s.st_size))
     }
 
     /// Runs the same work for every drive at once.
@@ -50,7 +61,7 @@ enum FileIO {
             }
             if !errors.contains(where: { $0 == nil }), let first = errors.first ?? nil { throw first }
         }
-        let digest = try stream(input, path: source.path, cancel: cancel) { buffer in
+        let digest = try stream(input, path: source.path, cancel: cancel, progress: progress) { buffer in
             try onEach { output, path in
                 var offset = 0
                 while offset < buffer.count {
@@ -59,7 +70,6 @@ enum FileIO {
                     offset += n
                 }
             }
-            progress(Int64(buffer.count))
         }
         // Hands the data to the drive before the file gets its name. `settle` empties the drive's own buffer.
         try onEach { output, path in
@@ -119,18 +129,37 @@ enum FileIO {
         }
     }
 
-    private static func stream(_ fd: Int32, path: String, cancel: CancelToken, _ body: (UnsafeRawBufferPointer) throws -> Void) throws -> Data {
-        let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: chunk, alignment: 16384)
-        defer { buffer.deallocate() }
-        var hasher = SHA256()
-        while true {
+    /// Reads the next part while the last one is hashed and handed to `body`, so the slowest drive never waits.
+    private static func stream(_ fd: Int32, path: String, cancel: CancelToken, progress: (Int64) -> Void, _ body: (UnsafeRawBufferPointer) throws -> Void = { _ in }) throws -> Data {
+        let buffers = [0, 1].map { _ in UnsafeMutableRawBufferPointer.allocate(byteCount: chunk, alignment: 16384) }
+        defer { for b in buffers { b.deallocate() } }
+        func fill(_ i: Int) -> Result<Int, Error> {
+            while true {
+                let n = read(fd, buffers[i].baseAddress!, chunk)
+                if n >= 0 { return .success(n) }
+                if errno != EINTR { return .failure(fail(path)) }
+            }
+        }
+        var hasher = SHA256(), i = 0
+        try cancel.check()
+        var count = try fill(i).get()
+        while count > 0 {
             try cancel.check()
-            let n = read(fd, buffer.baseAddress!, chunk)
-            if n < 0 { if errno == EINTR { continue }; throw fail(path) }
-            if n == 0 { break }
-            let part = UnsafeRawBufferPointer(rebasing: buffer[0..<n])
-            hasher.update(bufferPointer: part)
-            try body(part)
+            let part = UnsafeRawBufferPointer(rebasing: buffers[i][0..<count])
+            var next = Result<Int, Error>.success(0), failure: Error?
+            func work(_ step: Int) {
+                switch step {
+                case 0: next = fill(1 - i)
+                case 1: hasher.update(bufferPointer: part)
+                default: do { try body(part) } catch { failure = error }
+                }
+            }
+            // A short part is nearly always the last one. Then there is nothing to do at the same time.
+            if count < chunk { (0..<3).forEach(work) } else { each(3, work) }
+            if let failure { throw failure }
+            progress(Int64(count))
+            count = try next.get()
+            i = 1 - i
         }
         return Data(hasher.finalize())
     }

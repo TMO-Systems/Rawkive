@@ -9,6 +9,7 @@ public struct VerifiedPair: Sendable {
     let sourceStamp: FileStamp
     let copyStamp: FileStamp
     var second: Copy?
+    public var hasSecond: Bool { second != nil }
     public var secondCopy: URL? { second?.url }
 }
 
@@ -63,13 +64,28 @@ public struct CopyResult: Sendable {
 }
 
 public struct NotEnoughSpace: Error { public let volume: String; public let needed: Int64; public let available: Int64 }
+/// FAT32 takes no files of 4 GB or more. Better to say so before copying for an hour.
+public struct FileTooLarge: Error { public let drive: String; public let limit: Int64 }
 
 /// Room on a drive that files go to.
 public struct DriveSpace: Sendable, Equatable, Identifiable {
     public var id: String { volume }
     public let volume: String, name: String
     public let needed: Int64, available: Int64
+    /// The largest new file, and the largest that this drive can store.
+    public var largest: Int64 = 0, limit: Int64?
     public var isEnough: Bool { available >= needed }
+}
+
+/// Names that running imports are about to use. Two cards can go into one project at the same time.
+final class Claims: @unchecked Sendable {
+    static let shared = Claims()
+    private let lock = NSLock()
+    private var taken = Set<String>()
+    func contains(_ path: String) -> Bool { lock.withLock { taken.contains(path) } }
+    /// All or nothing.
+    func take(_ paths: [String]) -> Bool { lock.withLock { if !taken.isDisjoint(with: paths) { return false }; taken.formUnion(paths); return true } }
+    func release(_ paths: Set<String>) { lock.withLock { taken.subtract(paths) } }
 }
 
 public struct CopyEngine: Sendable {
@@ -77,12 +93,14 @@ public struct CopyEngine: Sendable {
 
     /// Checks free space for everything that is not there yet.
     public func checkSpace(_ plan: [PlannedGroup], known: [String: String] = [:], knownSecond: [String: String] = [:]) throws {
-        if let s = try space(plan, known: known, knownSecond: knownSecond).first(where: { !$0.isEnough }) { throw NotEnoughSpace(volume: s.volume, needed: s.needed, available: s.available) }
+        let all = try space(plan, known: known, knownSecond: knownSecond)
+        for s in all { if let limit = s.limit, s.largest > limit { throw FileTooLarge(drive: s.name, limit: limit) } }
+        if let s = all.first(where: { !$0.isEnough }) { throw NotEnoughSpace(volume: s.volume, needed: s.needed, available: s.available) }
     }
 
     /// What is needed and free on every drive of the plan.
     public func space(_ plan: [PlannedGroup], known: [String: String] = [:], knownSecond: [String: String] = [:]) throws -> [DriveSpace] {
-        var needed: [String: (URL, Int64)] = [:]
+        var needed: [String: (URL, Int64)] = [:], largest: [String: Int64] = [:]
         var folders: [String: (String, URL)] = [:]
         for item in plan.flatMap(\.files) {
             for (place, folder) in [item.folder, item.second].enumerated() {
@@ -97,12 +115,13 @@ public struct CopyEngine: Sendable {
                     folders[folder.path] = (volume, near)
                 }
                 needed[volume, default: (near, 0)].1 += item.file.size
+                largest[volume] = max(largest[volume] ?? 0, item.file.size)
             }
         }
         return try needed.sorted { $0.key < $1.key }.map { volume, need in
-            let v = try need.0.resourceValues(forKeys: [.volumeNameKey, .volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
+            let v = try need.0.resourceValues(forKeys: [.volumeNameKey, .volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey, .volumeMaximumFileSizeKey])
             let free = max(v.volumeAvailableCapacityForImportantUsage ?? 0, Int64(v.volumeAvailableCapacity ?? 0))
-            return DriveSpace(volume: volume, name: v.volumeName ?? volume, needed: need.1, available: free)
+            return DriveSpace(volume: volume, name: v.volumeName ?? volume, needed: need.1, available: free, largest: largest[volume] ?? 0, limit: v.volumeMaximumFileSize.map(Int64.init).flatMap { $0 > 0 ? $0 : nil })
         }
     }
 
@@ -174,6 +193,9 @@ public struct CopyEngine: Sendable {
             state.folders[item.folder.path]!.bytes += item.file.size * passes
         }
         var claimed = Set<String>()
+        defer { Claims.shared.release(claimed) }
+        /// The first number that this run has not used yet, by name. Otherwise 5,000 pictures of one name take minutes.
+        var free: [String: Int] = [:]
         for folder in Set(all.map(\.folder) + all.compactMap(\.second)) { FileIO.removeLeftovers(in: folder) }
 
         for planned in plan {
@@ -202,19 +224,24 @@ public struct CopyEngine: Sendable {
             if open.isEmpty { continue }
 
             // One suffix for the whole group keeps its names matching, in both places.
-            var suffix = 1
+            let base = open.flatMap { item in item.missing.map { item.target($0, 1).path.lowercased() } }.joined(separator: "\n")
+            var suffix = free[base] ?? 1
             var present: [[Int: (stamp: FileStamp, source: FileStamp)]] = []
             search: while true {
                 present = open.map { _ in [:] }
                 for (n, item) in open.enumerated() {
                     if cancel.isCancelled { break search }
                     let targets = item.missing.map { (place: $0, url: item.target($0, suffix)) }
-                    if targets.contains(where: { claimed.contains($0.url.path.lowercased()) }) { suffix += 1; continue search }
+                    if targets.contains(where: { Claims.shared.contains($0.url.path.lowercased()) }) { suffix += 1; continue search }
                     let existing = targets.filter { var s = stat(); return lstat($0.url.path, &s) == 0 }
                     if existing.isEmpty { continue }
                     guard let (source, stamps) = try? compare(item.plan.file, existing.map(\.url), cancel), !stamps.contains(where: { $0 == nil }) else { suffix += 1; continue search }
                     for (copy, stamp) in zip(existing, stamps) { present[n][copy.place] = (stamp!, source) }
                 }
+                let names = open.flatMap { item in item.missing.map { item.target($0, suffix).path.lowercased() } }
+                if !Claims.shared.take(names) { suffix += 1; continue }
+                claimed.formUnion(names)
+                if suffix == free[base] ?? 1 { free[base] = suffix + 1 }
                 break
             }
             if cancel.isCancelled { result.cancelled = true; break }
@@ -222,7 +249,6 @@ public struct CopyEngine: Sendable {
             for (n, var item) in open.enumerated() {
                 let file = item.plan.file, folder = item.plan.folder.path
                 let targets = item.missing.map { (place: $0, url: item.target($0, suffix)) }
-                for t in targets { claimed.insert(t.url.path.lowercased()) }
                 state.current = file.name
                 let before = state.doneBytes
                 let folderBefore = state.folders[folder]?.doneBytes ?? 0
@@ -357,6 +383,18 @@ func describe(_ error: Error) -> String {
     case FileIOError.posix(let code, _): return String(cString: strerror(code))
     case FileIOError.changedWhileReading: return "changed while reading"
     case FileIOError.mismatch: return "checksum mismatch"
-    default: return error.localizedDescription
+    default:
+        // macOS wraps the real reason, and its own text names files and folders.
+        if let code = posixCode(error) { return String(cString: strerror(code)) }
+        return error.localizedDescription
     }
+}
+
+private func posixCode(_ error: Error) -> Int32? {
+    var next: NSError? = error as NSError
+    while let e = next {
+        if e.domain == NSPOSIXErrorDomain { return Int32(e.code) }
+        next = e.userInfo[NSUnderlyingErrorKey] as? NSError
+    }
+    return nil
 }

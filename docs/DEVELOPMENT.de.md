@@ -50,6 +50,7 @@ Das passiert bei einem Import:
 | 3. Ordner und Namen für jede Datei festlegen | `PathPlanner.swift`, `FolderTree.swift`, `NameTemplate.swift`, `Numbering.swift` |
 | 4. Kopieren, zurücklesen, vergleichen | `CopyEngine.swift`, `FileIO.swift` |
 | 5. Auf Wunsch Originale löschen | `CardCleaner.swift` |
+| 6. Auf Wunsch das Projekt an eine andere App übergeben | `HandOff.swift`, `EditorBridge.swift`, `assets/lightroom` |
 
 `CardSession.swift` verbindet diese Schritte mit der Anzeige, eine Sitzung je Karte. `AppModel.swift` hält alle Sitzungen, die Vorlagen und den Verlauf. `Profile.swift` ist eine Vorlage. `SharedConfig.swift` und `ConfigSync.swift` gleichen mehrere Macs ab.
 
@@ -62,10 +63,23 @@ Das passiert bei einem Import:
 
 ## Häufige Änderungen
 
-**Ein Dateityp:** Endung in `FileTypes.swift` ergänzen.
+**Ein Dateityp:** Endung in `FileTypes.swift` ergänzen, bei gängigen Typen auch in der Tabelle beider README-Dateien. Kann eine Karte nur diesen Typ enthalten, wie bei Tonrekordern und Kinokameras, gehört er auch in `telling` in `CardScanner.holdsOnlyRecordings`. Sonst öffnet sich für diese Karte kein Fenster.
 
-**Eine Kamera oder ein Kartenaufbau:** `looksLikeCameraCard` in `CardScanner.swift` entscheidet, ob ein Laufwerk eine Karte ist, `detectDevice`, von welchem Gerät sie stammt. Ergänze in der Gruppe `Scanning` einen Test mit den Ordnern und Namen der Karte. Leere Dateien reichen.
+**Eine Kamera oder ein Kartenaufbau:** `looksLikeCameraCard` in `CardScanner.swift` entscheidet, ob ein Laufwerk eine Karte ist, `detectDevice`, von welchem Gerät sie stammt. Dateien einer Aufnahme mit verschiedenen Namen, etwa Clip und Vorschau, verbindet `FileTypes.groupKey`.
+
+Tests bauen die Karte mit `Sandbox.put` nach. Namen und Ordner reichen, außer das Modell steht in einer Datei. Was `scan` findet, gehört in die Gruppe `Scanning`. Ob das Laufwerk als Karte gilt, gehört in `recordersAndCinemaCardsAreRecognized`:
+
+```swift
+@Test func tascamRecorder() throws {
+    let s = try Sandbox()
+    try s.put("SOUND/TASCAM_0001.wav")
+    #expect(CardScanner.looksLikeCameraCard(s.card))
+    #expect(try CardScanner.scan(s.card).device == .recorder)
+}
+```
 
 **Eine Einstellung der Vorlage:** in `Profile` mit einem Standardwert ergänzen, dazu in `CodingKeys` und `init(from:)`. Ältere Dateien bleiben so lesbar. Kann sie Aufnahmen gefährden, gehört sie auch in `SharedConfig.risks`.
+
+Eine selbst gebaute Version aktualisiert sich nie und heißt 0.0.0. Warnungen über fehlende `.pcm`-Dateien beim Bauen sind harmlos.
 
 **Ein Text:** als `L("English", "Deutsch")` direkt dort, wo er gebraucht wird.

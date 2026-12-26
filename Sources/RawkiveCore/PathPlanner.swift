@@ -139,7 +139,7 @@ public struct PathPlanner: Sendable {
     }
 
     public func plan(_ contents: CardContents) throws -> [PlannedGroup] {
-        var checked = Set<String>()
+        var checked = Set<String>(), real: [String: String] = [:]
         let card = contents.root.canonical.path
         let second = profile.second, other = second.map { $0.canonical.path.lowercased() + "/" }
         if let second, let other {
@@ -160,8 +160,8 @@ public struct PathPlanner: Sendable {
                 guard let root = profile.root(for: guide.category, device: device, cardID: cardID) else {
                     throw PlanError.noDestination(guide.category)
                 }
-                if let drive = Self.missingVolume(root) { throw PlanError.notConnected(drive) }
                 if checked.insert(root.path).inserted {
+                    if let drive = Self.missingVolume(root) { throw PlanError.notConnected(drive) }
                     if Self.isProtected(root) { throw PlanError.protected(root.path) }
                     // Otherwise one copy would be taken for the other.
                     let first = root.canonical.path.lowercased() + "/"
@@ -172,10 +172,15 @@ public struct PathPlanner: Sendable {
                 var folder = url(route, place, group, from: root)
                 if let set = group.set { folder.appendPathComponent(set, isDirectory: true) }
                 let home = route.firstIndex { $0.id == place.project?.id }.map { url(Array(route[...$0]), place, group, from: root) } ?? root
-                let target = folder.canonical.path
+                // Asking once per folder is enough.
+                let target = real[folder.path] ?? folder.canonical.path
+                real[folder.path] = target
                 if target == card || target.hasPrefix(card + "/") { throw PlanError.destinationOnCard }
+                // A link inside the location could lead somewhere else.
+                if checked.insert(folder.path).inserted, Self.isProtected(folder) { throw PlanError.protected(folder.path) }
                 planned.append(PlannedFile(file: file, folder: folder, stem: stem(for: file, group: group, number: number), kind: guide.category,
                                            route: route.map(\.id), typeFolder: label(route, place, group, root), home: home, root: root, secondRoot: second))
+                if let copy = planned.last?.second, checked.insert(copy.path).inserted, Self.isProtected(copy) { throw PlanError.protected(copy.path) }
             }
             // If renaming would give two parts the same name, this group keeps its original names.
             if Set(planned.map { $0.url(suffix: 0).path.lowercased() }).count < planned.count {
@@ -225,13 +230,15 @@ public struct PathPlanner: Sendable {
         return base
     }
 
+    private static let bad = CharacterSet(charactersIn: "/\\:*?\"<>|").union(.controlCharacters).union(.newlines)
     /// Turns typed text into one safe folder or file name. Nil if nothing is left.
     public static func clean(_ text: String) -> String? {
-        let bad = CharacterSet(charactersIn: "/\\:*?\"<>|").union(.controlCharacters).union(.newlines)
         var s = text.components(separatedBy: bad).joined(separator: "-").trimmingCharacters(in: .whitespaces)
         while s.hasPrefix(".") { s.removeFirst() }
         while s.hasSuffix(".") || s.hasSuffix(" ") { s.removeLast() }
         while s.utf8.count > 180 { s.removeLast() }
+        // macOS would take a folder called "Name.app" for a program.
+        if let dot = s.lastIndex(of: "."), FileTypes.programs.contains(s[s.index(after: dot)...].lowercased()) { s.replaceSubrange(dot...dot, with: "-") }
         return s.isEmpty ? nil : s
     }
 
