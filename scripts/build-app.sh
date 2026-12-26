@@ -27,8 +27,10 @@ strip -Sx "$APP/Contents/MacOS/Rawkive"
 ditto .build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework "$APP/Contents/Frameworks/Sparkle.framework"
 cp LICENSE "$APP/Contents/Resources/" 2>/dev/null || true
 cp .build/checkouts/Sparkle/LICENSE "$APP/Contents/Resources/Sparkle-LICENSE.txt"
+mkdir -p "$APP/Contents/Resources/Fonts"
+cp assets/fonts/* "$APP/Contents/Resources/Fonts/"
 icons="$(mktemp -d)"
-swift scripts/make-icon.swift "$icons/Rawkive.iconset"
+swift scripts/make-icon.swift assets/rawkive-app-icon.svg "$icons/Rawkive.iconset"
 iconutil -c icns "$icons/Rawkive.iconset" -o "$APP/Contents/Resources/Rawkive.icns"
 rm -rf "$icons"
 

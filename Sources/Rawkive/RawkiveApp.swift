@@ -16,6 +16,19 @@ struct RawkiveApp: App {
             CommandGroup(replacing: .appSettings) {
                 Button(L("Settings…", "Einstellungen …")) { model.page = .settings; model.showWindow() }.keyboardShortcut(",")
             }
+            CommandMenu(L("Go", "Gehe zu")) {
+                Button("Import") { model.page = model.sessions.first(where: \.volume.isCard).map { .card($0.id) } ?? .home; model.showWindow() }.keyboardShortcut("1")
+                Button(L("Templates", "Vorlagen")) { model.page = .profiles; model.showWindow() }.keyboardShortcut("2")
+                Button(L("History", "Verlauf")) { model.page = .history; model.showWindow() }.keyboardShortcut("3")
+                Divider()
+                Button(L("Eject Card", "Karte auswerfen")) {
+                    if case .card(let id) = model.page, let s = model.sessions.first(where: { $0.id == id }), s.mounted, !s.isBusy { Task { await s.eject() } }
+                }.keyboardShortcut("e")
+            }
+            CommandGroup(replacing: .help) {
+                Button(L("Rawkive on GitHub", "Rawkive auf GitHub")) { NSWorkspace.shared.open(Links.source) }
+                Button(L("Report a Problem…", "Problem melden …")) { NSWorkspace.shared.open(Links.report) }
+            }
             CommandGroup(after: .appInfo) {
                 if Updates.shared.isAvailable {
                     Button(L("Check for Updates…", "Nach Updates suchen …")) { Updates.shared.check() }
@@ -102,18 +115,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         return updated || login || CommandLine.arguments.contains("--background")
     }
 
-    /// Without a window only the menu bar icon remains.
+    /// Without a window only the menu bar icon remains, if it is switched on.
     func windowWillClose(_ notification: Notification) { NSApp.setActivationPolicy(.accessory) }
 
     func show() {
         if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 920, height: 680), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
             w.title = "Rawkive"
+            w.titleVisibility = .hidden
+            w.titlebarAppearsTransparent = true
+            w.appearance = NSAppearance(named: .darkAqua)
+            w.backgroundColor = NSColor(Theme.bg)
             w.isReleasedWhenClosed = false
-            w.contentViewController = NSHostingController(rootView: RootView().environment(AppModel.shared))
-            w.setContentSize(NSSize(width: 920, height: 680))
+            w.contentViewController = NSHostingController(rootView: RootView().environment(AppModel.shared).rawkiveLook().ignoresSafeArea())
+            w.setContentSize(NSSize(width: 1280, height: 800))
             w.center()
-            w.setFrameAutosaveName("Main")
+            w.setFrameAutosaveName("Main2")
             w.delegate = self
             window = w
         }
@@ -126,7 +143,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { show() }
+        // The small window does not count. Without the menu bar icon this is the only way in.
+        if window?.isVisible != true { show() }
         return true
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

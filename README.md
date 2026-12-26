@@ -1,57 +1,151 @@
-# Rawkive – Card 2 Project
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/rawkive-logo-dunkel.svg">
+    <img src="assets/rawkive-logo-hell.svg" alt="Rawkive" width="300">
+  </picture>
+</p>
 
-*[Deutsche Fassung](README.de.md)*
+<p align="center"><b>Card 2 Project.</b> A free Mac app that copies memory cards into your projects and checks every copy.</p>
 
-A free macOS app that copies memory cards into your projects, checks every copy, and tidies up the card when you ask it to.
+<p align="center">
+  <a href="https://github.com/TMO-Systems/Rawkive/releases/latest">Download</a> ·
+  <a href="CHANGELOG.md">What's new</a> ·
+  <a href="https://github.com/TMO-Systems/Rawkive/issues/new/choose">Report a problem</a> ·
+  <a href="README.de.md">Deutsch</a>
+</p>
 
-- **Knows your card.** Detects cameras, drones, 360° cameras and action cams, and loads the matching profile.
-- **Checks every copy.** Each file is read back from the drive and compared by SHA-256. Existing files are never replaced.
-- **Shows what is missing.** Compares a card with any folders by content, so renamed files are found too.
-- **Tidies up safely.** Deletes from the card only what has an identical copy on another drive. Off by default.
-- **Sorts your way.** One destination or many, by file type, device or card, with subfolders you define. Every setting can be changed for a single run.
-- **Keeps things together.** RAW + JPG, flight data, previews and both lenses of a 360° recording are treated as one.
+<p align="center">
+  <a href="https://github.com/TMO-Systems/Rawkive/actions/workflows/test.yml"><img src="https://github.com/TMO-Systems/Rawkive/actions/workflows/test.yml/badge.svg?branch=main" alt="Tests"></a>
+  <a href="https://github.com/TMO-Systems/Rawkive/releases/latest"><img src="https://img.shields.io/github/v/release/TMO-Systems/Rawkive?color=FF4A1C" alt="Latest version"></a>
+  <img src="https://img.shields.io/badge/macOS-14%2B-17181A" alt="macOS 14 or later">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-17181A" alt="License: GPL-3.0"></a>
+</p>
+
+![A card is ready to import](docs/import.png)
+
+- [Features](#features)
+- [Install](#install)
+- [How to use it](#how-to-use-it)
+- [Supported devices and files](#supported-devices-and-files)
+- [Questions](#questions)
+- [Privacy](#privacy)
+- [Build it yourself](#build-it-yourself)
+- [Contributing](#contributing)
+- [License](#license)
+
+## Features
+
+**Safe copies**
+- Reads every copy back from the drive and compares it by SHA-256. Existing files are never replaced.
+- Writes a second copy to another drive in the same pass and checks it as well.
+- Deletes originals only if you want it, and only with verified copies on another drive. Off by default.
+- Compares a card with any folders by content, so renamed files are found too.
+
+**Your order**
+- Sorts by project, date, camera and file type. You build the folders as a tree, with placeholders and numbers that count up by themselves.
+- Sends file types, devices or cards to places of their own.
+- Every setting can be changed for a single import.
+
+**Less work**
+- Recognizes the device and loads the matching template.
+- Skips what is already there.
+- Keeps together what belongs together: RAW + JPG, flight data, previews and both lenses of a 360° recording.
+- Takes several cards one after the other and waits in the background if you like.
+- Shares templates between your Macs through one file, for example in a cloud drive.
+
+| Choose folders per template | Everything verified |
+|---|---|
+| ![Template with a folder tree](docs/template.png) | ![Finished import](docs/result.png) |
 
 ## Install
 
-Requires macOS 14 or later.
+You need macOS 14 or later, on Apple silicon or Intel.
 
-1. Download the latest `Rawkive-….zip` from **Releases**, open it and move Rawkive to Applications.
-2. Open Rawkive. macOS says it cannot check the app, because it is not notarized by Apple.
+1. Download `Rawkive-….zip` from the [latest release](https://github.com/TMO-Systems/Rawkive/releases/latest), open it and move Rawkive to Applications.
+2. Open Rawkive. macOS says it cannot check the app.
 3. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
 
-You do this once. Rawkive then updates itself. macOS may ask again for access to memory cards after an update.
+> [!NOTE]
+> Steps 2 and 3 are needed once, because Rawkive is not notarized by Apple yet. Download it only from this page.
 
-## Supported files
+After that, Rawkive updates itself. macOS may ask again for access to memory cards after an update.
 
-Common photo, RAW, video and audio formats, plus DJI (`LRF`, `SRT`, `OSV`), Insta360 (`INSV`, `INSP`, `LRV`) and GoPro (`360`, `LRV`, `THM`). You can add more extensions in Settings. Unknown files are listed and never deleted.
+**Uninstall:** switch off **Start at login** in the settings, quit Rawkive and move it to the trash. To remove templates and history too, delete `~/Library/Application Support/Rawkive`.
 
-Cameras must show up as a drive in Finder. Use a card reader if yours does not.
+## How to use it
 
-## Before you delete
+1. **Insert a card.** A small window opens at the top of the screen. You can also use the large one.
+2. **Name the project,** or pick one that exists. Check the template and the location.
+3. **Import.** Rawkive copies, checks and shows the result. Eject the card, or let Rawkive do it.
 
-Deleting from a card cannot be undone, and one copy is not a backup. Keep a second one. The software comes without any warranty, see the license.
+Set up your folders under **Templates**. What Rawkive does when you insert a card is up to you: **Settings → When a card is inserted**.
+
+> [!WARNING]
+> Files deleted from a card cannot be brought back, and one copy is not a backup. Set a second drive in the template. Rawkive then deletes only after both copies are verified. The software comes without any warranty.
+
+## Supported devices and files
+
+| | |
+|---|---|
+| **Devices** | Cameras, cinema cameras, DJI drones, GoPro, Insta360 and other 360° cameras, audio recorders |
+| **Photos** | JPG, HEIC, HIF, PNG, TIFF, AVIF and RAW from the common makers, such as ARW, CR2, CR3, DNG, NEF, ORF, RAF, RW2 |
+| **Video** | MP4, MOV, MXF, MTS, AVI, MKV, BRAW, R3D, CRM and more |
+| **360°** | INSV, INSP, OSV, 360 |
+| **Audio** | WAV, MP3, M4A, AAC, AIFF, FLAC |
+| **Companions** | XMP, XML, SRT, GPX, LRF, LRV, THM, AAE |
+
+You can add more extensions in the settings. The full list is in [FileTypes.swift](Sources/RawkiveCore/FileTypes.swift).
+
+## Questions
+
+**Rawkive does not see my camera.**
+It has to show up as a drive in Finder. If it does not, use a card reader.
+
+**My recordings have the same names again after I formatted the card. Are they skipped?**
+No. Name, size, time and samples of the contents all have to match.
+
+**What happens to files Rawkive does not know?**
+They are listed, stay on the card and are never deleted.
+
+**The menu bar icon is hidden. How do I open Rawkive?**
+Start it again from Spotlight or the Applications folder.
+
+**Can I use it for paid work?**
+Yes, without any cost.
+
+**Something does not work.**
+Open **Settings → Help → Show Diagnostics**, copy the report and paste it into a [new issue](https://github.com/TMO-Systems/Rawkive/issues/new/choose). It holds versions and counts, but no names or paths.
 
 ## Privacy
 
-Rawkive collects nothing. It contacts GitHub to look for updates, which you can turn off.
+Rawkive collects nothing. It contacts GitHub to look for updates, which you can turn off, and nothing else.
 
 ## Build it yourself
 
-You need Xcode or its Command Line Tools with Swift 6.
+You need macOS 14 or later and Xcode or its Command Line Tools with Swift 6. No Apple developer account.
 
 ```bash
-scripts/test.sh
+git clone https://github.com/TMO-Systems/Rawkive.git
+cd Rawkive
+scripts/test.sh        # runs the tests
 scripts/build-app.sh   # creates dist/Rawkive.app
+open dist/Rawkive.app
 ```
 
-`Sources/RawkiveCore` holds everything that touches files and is covered by tests. `Sources/Rawkive` is the interface. English and German texts sit next to each other in `L("English", "Deutsch")`.
+`scripts/build-app.sh` does everything the finished app needs: icon, fonts, translations and signature. To work in Xcode, open `Package.swift`.
 
-### Publishing a version
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) explains how the code is built, how to test without a real card and how to add a camera or a file type.
 
-Updates are signed with a Sparkle key. Create it once with `generate_keys`, store the public key as the repository variable `SPARKLE_PUBLIC_KEY` and the private key as the secret `SPARKLE_PRIVATE_KEY` in the environment `release`. Keep an offline copy: without it, installed apps cannot be updated. Then push a tag such as `v1.0.0`.
+## Contributing
 
-`SIGN_IDENTITY` in `scripts/build-app.sh` is ready for a Developer ID certificate.
+Bug reports, ideas and code are welcome, in English or German.
+
+- Found a bug or missing something? [Open an issue](https://github.com/TMO-Systems/Rawkive/issues/new/choose).
+- Want to change something? Read [CONTRIBUTING.md](CONTRIBUTING.md) first.
+- Found a security problem? Please report it [privately](SECURITY.md).
 
 ## License
 
-[GPL-3.0](LICENSE). Rawkive uses [Sparkle](https://sparkle-project.org) for updates (MIT).
+Copyright © 2026 TMO Systems. [GPL-3.0](LICENSE): you may use, change and share Rawkive. If you share a changed version, its source code has to stay open.
+
+Rawkive uses [Sparkle](https://sparkle-project.org) for updates (MIT) and the font [Lexend](https://github.com/googlefonts/lexend) ([SIL OFL 1.1](assets/fonts/LICENSE-Lexend.txt)).

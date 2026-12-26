@@ -8,7 +8,7 @@ public enum MediaCategory: String, Codable, CaseIterable, Sendable, Identifiable
 
 /// What kind of device recorded a card.
 public enum DeviceKind: String, Codable, CaseIterable, Sendable, Identifiable {
-    case camera, drone, spherical, actionCam, unknown
+    case camera, drone, spherical, actionCam, recorder, unknown
     public var id: String { rawValue }
 }
 
@@ -44,6 +44,12 @@ public struct MediaFile: Identifiable, Hashable, Sendable {
     public var name: String { url.lastPathComponent }
     public var stem: String { url.deletingPathExtension().lastPathComponent }
     public var ext: String { url.pathExtension.lowercased() }
+    /// Small versions that cameras make for their own screen or app.
+    public var isPreview: Bool {
+        guard category == .sidecar else { return false }
+        let path = "/" + relativePath.uppercased()
+        return ["lrf", "lrv", "thm"].contains(ext) || path.contains("/M4ROOT/THMBNL/") || path.contains("/M4ROOT/SUB/") || name.uppercased().hasPrefix("LRV_")
+    }
 
     /// Name, size and time: recognises a recording again in the copy history.
     public var ledgerKey: String {
@@ -58,6 +64,8 @@ public struct MediaGroup: Identifiable, Sendable {
     public var files: [MediaFile]
     public var date: Date
     public var camera: String?
+    /// Pictures of one panorama or hyperlapse. They stay together in a folder of this name.
+    public var set: String?
 
     public var primaries: [MediaFile] { files.filter { $0.category != .sidecar } }
     public var isSpherical: Bool { files.contains { $0.category == .spherical } }
@@ -74,7 +82,7 @@ public struct CardContents: Sendable {
     public var unknownFiles: [String]
     public var device: DeviceKind
     public var model: String?
-    /// Folders that could not be read. A scan with errors is incomplete.
+    /// Folders and files that could not be read. A scan with errors is incomplete.
     public var unreadable: [String]
 
     public var files: [MediaFile] { groups.flatMap(\.files) }
@@ -84,12 +92,23 @@ public struct CardContents: Sendable {
     }
 }
 
-/// Lets the interface stop work that runs in the background.
+/// Lets the interface pause and stop work that runs in the background.
 public final class CancelToken: @unchecked Sendable {
-    private let lock = NSLock()
+    private let state = NSCondition()
     private var cancelled = false
+    private var paused = false
     public init() {}
-    public func cancel() { lock.withLock { cancelled = true } }
-    public var isCancelled: Bool { lock.withLock { cancelled } }
+
+    public func cancel() { state.withLock { cancelled = true; state.broadcast() } }
+    public func pause() { state.withLock { paused = true } }
+    public func resume() { state.withLock { paused = false; state.broadcast() } }
+
+    /// Waits as long as the work is paused, so call it only from the working thread.
+    public var isCancelled: Bool {
+        state.withLock {
+            while paused, !cancelled { state.wait() }
+            return cancelled
+        }
+    }
     public func check() throws { if isCancelled { throw CancellationError() } }
 }

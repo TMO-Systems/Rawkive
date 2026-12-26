@@ -1,41 +1,50 @@
 name: Release
-# Publish a version:  git tag v1.0.0 && git push origin v1.0.0
+# Publish a version:       git tag v1.0.0 && git push origin v1.0.0
+# Publish a test version:  git tag v1.1.0-beta.1 && git push origin v1.1.0-beta.1
 on:
   push:
-    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+", "v[0-9]+.[0-9]+.[0-9]+-beta.[0-9]+"]
 permissions:
   contents: write
+concurrency:
+  group: release
 jobs:
   release:
     runs-on: macos-26
     timeout-minutes: 40
+    # Waits for the approval of a maintainer. Only this environment knows the update key.
     environment: release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - run: scripts/check-private.sh
+          fetch-depth: 0
+      - name: Check the tag
+        run: |
+          git merge-base --is-ancestor HEAD origin/main || { echo "This commit is not on main."; exit 1; }
+          scripts/notes.sh "${GITHUB_REF_NAME#v}" > notes.md
+      - run: scripts/check-private.sh --history
       - run: scripts/test.sh
       - name: Build
         env:
-          BUILD: ${{ github.run_number }}
+          RUN: ${{ github.run_number }}
           UNIVERSAL: "1"
           FEED_URL: https://github.com/${{ github.repository }}/releases/latest/download/appcast.xml
           PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
         run: |
           [[ -n "$PUBLIC_KEY" ]] || { echo "The variable SPARKLE_PUBLIC_KEY is missing."; exit 1; }
-          VERSION="${GITHUB_REF_NAME#v}" scripts/build-app.sh
-          mkdir -p dist/release
-          ditto -c -k --keepParent dist/Rawkive.app "dist/release/Rawkive-${GITHUB_REF_NAME#v}.zip"
-      - name: Sign the update
+          # Builds made by hand before the first release had numbers below 100.
+          BUILD=$((RUN + 100)) VERSION="${GITHUB_REF_NAME#v}" scripts/build-app.sh
+      - name: Pack and sign the update
         env:
           KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         run: |
           [[ -n "$KEY" ]] || { echo "The secret SPARKLE_PRIVATE_KEY is missing."; exit 1; }
-          printf '%s' "$KEY" | .build/artifacts/sparkle/Sparkle/bin/generate_appcast --ed-key-file - \
-            --download-url-prefix "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/" dist/release
-          grep -q edSignature dist/release/appcast.xml
+          printf '%s' "$KEY" | scripts/package.sh "${GITHUB_REF_NAME#v}" "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/"
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/release/*.zip dist/release/appcast.xml --repo "$GITHUB_REPOSITORY" --generate-notes
+        # "latest" never points to a test version, so installed apps do not get it.
+        run: |
+          kind=(); [[ "$GITHUB_REF_NAME" == *-* ]] && kind=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" dist/release/*.zip dist/release/appcast.xml --repo "$GITHUB_REPOSITORY" --verify-tag --title "Rawkive ${GITHUB_REF_NAME#v}" --notes-file notes.md ${kind[@]+"${kind[@]}"}

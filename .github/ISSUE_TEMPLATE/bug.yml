@@ -1,0 +1,42 @@
+name: Something does not work / Etwas klappt nicht
+description: Report a problem. German or English is fine. / Melde ein Problem, gern auf Deutsch.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This page is public. Please leave out names of clients, projects and people.
+        Diese Seite ist öffentlich. Bitte nenne keine Namen von Kunden, Projekten oder Personen.
+  - type: dropdown
+    id: loss
+    attributes:
+      label: Did you lose files? / Sind Dateien verloren gegangen?
+      description: If so, stop using the card. New recordings overwrite old ones. / Falls ja, benutze die Karte nicht weiter. Neue Aufnahmen überschreiben alte.
+      options:
+        - "No / Nein"
+        - "Yes / Ja"
+        - "Not sure / Weiß nicht"
+    validations: { required: true }
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect? / Was ist passiert, und was hast du erwartet?
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps / Schritte
+      placeholder: "1. … 2. … 3. …"
+    validations: { required: true }
+  - type: input
+    id: device
+    attributes:
+      label: Camera, drone or recorder, and card reader / Kamera, Drohne oder Rekorder und Kartenleser
+    validations: { required: true }
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics / Diagnose
+      description: "Rawkive → Settings → Help → Show Diagnostics → Copy. / Rawkive → Einstellungen → Hilfe → Diagnose zeigen → Kopieren."
+      render: text
+    validations: { required: true }

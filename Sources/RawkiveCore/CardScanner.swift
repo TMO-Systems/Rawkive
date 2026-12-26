@@ -4,7 +4,7 @@ import ImageIO
 public enum CardScanner {
     static let skippedFolders: Set<String> = [
         ".Spotlight-V100", ".Trashes", ".fseventsd", ".TemporaryItems", ".DocumentRevisions-V100",
-        "System Volume Information", "$RECYCLE.BIN", "LOST.DIR",
+        "System Volume Information", "$RECYCLE.BIN",
     ]
 
     /// Looks only at folder names, so it is fast enough to run whenever a volume appears.
@@ -12,12 +12,41 @@ public enum CardScanner {
         let fm = FileManager.default
         guard let top = try? fm.contentsOfDirectory(atPath: root.path) else { return false }
         let names = Set(top.map { $0.uppercased() })
-        if names.contains("DCIM") || names.contains("MP_ROOT") || names.contains("AVCHD") || names.contains("M4ROOT") { return true }
+        // XDROOT, BPAV: Sony. CONTENTS: Canon and Panasonic. RDM, RDC: RED. The last ones are Zoom recorders.
+        if !names.isDisjoint(with: ["DCIM", "MP_ROOT", "AVCHD", "M4ROOT", "XDROOT", "BPAV"]) { return true }
+        if names.contains(where: { $0.hasSuffix(".RDM") || $0.hasSuffix(".RDC") }) { return true }
         if let own = top.first(where: { $0.uppercased() == "PRIVATE" }) {
             let inner = (try? fm.contentsOfDirectory(atPath: root.appendingPathComponent(own).path)) ?? []
             return !Set(inner.map { $0.uppercased() }).isDisjoint(with: ["AVCHD", "M4ROOT", "XDROOT", "PANA_GRP"])
         }
-        return false
+        return holdsOnlyRecordings(root)
+    }
+
+    /// Recorders and cinema cameras use no common folder names. Their cards hold nothing but recordings.
+    /// Drives with finished projects also hold other files, so they are not taken for a card.
+    static func holdsOnlyRecordings(_ root: URL) -> Bool {
+        let telling: Set<String> = ["wav", "braw", "r3d", "crm", "mxf", "ari", "nev"]
+        guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else { return false }
+        var found = false, looked = 0
+        while let url = walker.nextObject() as? URL {
+            if skippedFolders.contains(url.lastPathComponent) || walker.level > 4 { walker.skipDescendants(); continue }
+            looked += 1
+            // Enough to tell, and quick even on a slow card.
+            if looked > 400 { break }
+            if (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true { continue }
+            let ext = url.pathExtension.lowercased()
+            if telling.contains(ext) { found = true; continue }
+            let category = FileTypes.lookup[ext]
+            guard FileTypes.isHousekeeping(url.lastPathComponent) || category == .sidecar || category == .video || ["zoom", "hprj", "sys", "rmd", "cube", "bim", "smi", "cif", "xmp", ""].contains(ext) else { return false }
+        }
+        return found
+    }
+
+    /// DJI keeps the pictures of a panorama in "DCIM/PANORAMA/100_0001" and counts from 1 in every folder.
+    static func setFolder(_ relativePath: String) -> (kind: String, key: String)? {
+        let parts = relativePath.split(separator: "/").map(String.init)
+        guard let i = parts.firstIndex(where: { ["PANORAMA", "HYPERLAPSE"].contains($0.uppercased()) }), parts.count > i + 2 else { return nil }
+        return (parts[i].capitalized, parts[...(i + 1)].joined(separator: "/").uppercased())
     }
 
     public static func scan(_ root: URL, custom: [String: MediaCategory] = [:], cancel: CancelToken = CancelToken()) throws -> CardContents {
@@ -25,7 +54,7 @@ public enum CardScanner {
         let keys: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey]
         var unreadable: [String] = []
         guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys, options: [], errorHandler: { url, _ in
-            if !skippedFolders.contains(url.lastPathComponent) { unreadable.append(url.path) }
+            if !skippedFolders.contains(url.lastPathComponent), !url.lastPathComponent.hasPrefix(".") { unreadable.append(url.path) }
             return true
         }) else { throw CocoaError(.fileReadUnknown) }
 
@@ -40,6 +69,8 @@ public enum CardScanner {
                 if skippedFolders.contains(name) || name.hasPrefix(".") { walker.skipDescendants() }
                 continue
             }
+            // Damaged cards list files whose details cannot be read.
+            if values == nil, !name.hasPrefix(".") { unreadable.append(url.path); continue }
             guard !name.hasPrefix("."), values?.isSymbolicLink != true, values?.isRegularFile == true else { continue }
             let path = url.path
             guard path.hasPrefix(prefix) else { unreadable.append(path); continue }
@@ -64,6 +95,13 @@ public enum CardScanner {
             groups.append(group)
         }
         groups.sort { ($0.date, $0.key) < ($1.date, $1.key) }
+
+        // Named after the first picture, so two flights never share a folder.
+        var starts: [String: Date] = [:]
+        for g in groups { if let f = g.lead, let s = setFolder(f.relativePath) { starts[s.key] = min(starts[s.key] ?? g.date, g.date) } }
+        for i in groups.indices {
+            if let f = groups[i].lead, let s = setFolder(f.relativePath), let start = starts[s.key] { groups[i].set = "\(s.kind)_\(PathPlanner.format(start, "yyyy-MM-dd"))_\(PathPlanner.format(start, "HHmmss"))" }
+        }
 
         let model = goProModel(root) ?? mostCommon(groups.compactMap(\.camera))
         let device = detectDevice(files: files, model: model)
@@ -129,6 +167,8 @@ public enum CardScanner {
 
     static func detectDevice(files: [MediaFile], model: String?) -> DeviceKind {
         if files.contains(where: { $0.category == .spherical }) { return .spherical }
+        let recordings = files.filter { $0.category != .sidecar }
+        if !recordings.isEmpty, recordings.allSatisfy({ $0.category == .audio }) { return .recorder }
         let m = (model ?? "").uppercased()
         let names = files.map { $0.name.uppercased() }
         if m.contains("GOPRO") || m.hasPrefix("HERO") || names.contains(where: { $0.wholeMatch(of: /G[XH][0-9]{6}\.MP4/) != nil })

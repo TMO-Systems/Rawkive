@@ -17,10 +17,24 @@
 	<key>SUFeedURL</key><string>@FEED_URL@</string>
 	<key>SUPublicEDKey</key><string>@PUBLIC_KEY@</string>
 	<key>SUEnableAutomaticChecks</key><true/>
+	<key>SURequireSignedFeed</key><true/>
+	<key>SUVerifyUpdateBeforeExtraction</key><true/>
+	<key>NSHumanReadableCopyright</key><string>Copyright © 2026 TMO Systems. Free software under GPL-3.0.</string>
 	<key>NSRemovableVolumesUsageDescription</key><string>Rawkive reads your memory cards and copies the recordings.</string>
 	<key>NSNetworkVolumesUsageDescription</key><string>Rawkive copies recordings to the folder you chose.</string>
 	<key>NSDesktopFolderUsageDescription</key><string>Rawkive copies recordings to the folder you chose.</string>
 	<key>NSDocumentsFolderUsageDescription</key><string>Rawkive copies recordings to the folder you chose.</string>
 	<key>NSDownloadsFolderUsageDescription</key><string>Rawkive copies recordings to the folder you chose.</string>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>io.github.tmo-systems.rawkive.item</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

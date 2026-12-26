@@ -28,7 +28,7 @@ public enum FileTypes {
     public static func category(name: String, parents: [String], custom: [String: MediaCategory] = [:]) -> MediaCategory? {
         let url = URL(fileURLWithPath: name)
         let ext = url.pathExtension.lowercased()
-        if let own = custom[ext] { return own }
+        if let own = custom[ext], !programs.contains(ext) { return own }
         guard let category = lookup[ext] else { return nil }
         let folders = parents.map { $0.uppercased() }
         // Sony stores thumbnails and small preview clips in folders of their own.
@@ -37,6 +37,10 @@ public enum FileTypes {
         if name.uppercased().hasPrefix("LRV_"), category == .spherical || category == .video { return .sidecar }
         return category
     }
+
+    /// Files that macOS may run. A card must not be able to bring them along.
+    static let programs: Set<String> = ["app", "command", "tool", "sh", "zsh", "bash", "plist", "dylib", "bundle", "pkg", "mpkg", "dmg", "scpt", "applescript",
+                                        "workflow", "terminal", "mobileconfig", "webloc", "inetloc", "jar", "py", "rb", "pl", "kext", "prefpane", "saver", "service"]
 
     static func isHousekeeping(_ name: String) -> Bool {
         housekeeping.contains(URL(fileURLWithPath: name).pathExtension.lowercased())

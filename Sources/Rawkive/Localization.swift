@@ -7,7 +7,17 @@ let isGerman = (Bundle.main.object(forInfoDictionaryKey: "RawkiveLanguage") as? 
     ?? Locale.preferredLanguages.first ?? "en").hasPrefix("de")
 func L(_ english: String, _ german: String) -> String { isGerman ? german : english }
 
-func bytes(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
+private let byteFormat: ByteCountFormatter = {
+    let f = ByteCountFormatter()
+    f.countStyle = .file; f.allowsNonnumericFormatting = false
+    return f
+}()
+@MainActor func bytes(_ n: Int64) -> String { n == 0 ? "0 KB" : byteFormat.string(fromByteCount: n) }
+
+func files(_ n: Int) -> String { n == 1 ? L("1 file", "1 Datei") : L("\(n) files", "\(n) Dateien") }
+func folders(_ n: Int) -> String { n == 1 ? L("1 folder", "1 Ordner") : L("\(n) folders", "\(n) Ordner") }
+/// Never says 100 % before everything is done.
+func percent(_ fraction: Double) -> Int { fraction >= 1 ? 100 : min(99, Int((fraction * 100).rounded())) }
 
 extension MediaCategory {
     var title: String {
@@ -39,31 +49,8 @@ extension DeviceKind {
         case .drone: L("Drone", "Drohne")
         case .spherical: L("360° camera", "360°-Kamera")
         case .actionCam: L("Action cam", "Actioncam")
+        case .recorder: L("Audio recorder", "Tonrekorder")
         case .unknown: L("Unknown", "Unbekannt")
-        }
-    }
-}
-
-extension DestinationMode {
-    var title: String {
-        switch self {
-        case .single: L("One folder for everything", "Ein Ziel für alles")
-        case .perCategory: L("By file type", "Pro Dateityp")
-        case .rules: L("By type and device", "Pro Typ und Gerät")
-        case .perCard: L("By card", "Pro Karte")
-        }
-    }
-}
-
-extension FolderLevel {
-    var title: String {
-        switch self {
-        case .project: L("Project", "Projekt")
-        case .year: L("Year (2026)", "Jahr (2026)")
-        case .month: L("Month (2026-12)", "Monat (2026-12)")
-        case .day: L("Day (2026-12-25)", "Tag (2026-12-25)")
-        case .type: L("File type", "Dateityp")
-        case .device: L("Camera model", "Kameramodell")
         }
     }
 }
@@ -71,6 +58,7 @@ extension FolderLevel {
 /// Reasons come from the core in English.
 func localizedReason(_ reason: String) -> String {
     guard isGerman else { return reason }
+    if reason.hasPrefix(FileFailure.second) { return "zweite Kopie: " + localizedReason(String(reason.dropFirst(FileFailure.second.count))) }
     return [
         "changed while reading": "hat sich beim Lesen verändert", "checksum mismatch": "Prüfsumme stimmt nicht",
         "not on the card": "liegt nicht auf der Karte", "changed on the card": "wurde auf der Karte verändert",

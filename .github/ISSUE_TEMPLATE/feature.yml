@@ -1,0 +1,14 @@
+name: Idea / Wunsch
+description: Suggest an improvement. German or English is fine. / Schlage etwas vor, gern auf Deutsch.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to get done? / Was willst du erreichen?
+      description: The situation helps more than a finished solution. / Die Situation hilft mehr als eine fertige Lösung.
+    validations: { required: true }
+  - type: textarea
+    id: today
+    attributes:
+      label: How do you do it today? / Wie machst du es heute?

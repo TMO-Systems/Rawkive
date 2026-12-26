@@ -33,9 +33,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var compareFolders: [String] = []
     /// True once the setup guide has been completed.
     public var onboarded = false
+    /// False until the templates of the new design have been added once.
+    public var hasTemplates = false
     public init() {}
 
-    enum CodingKeys: String, CodingKey { case insertAction, detectProfile, customExtensions, defaultProfile, compareFolders, onboarded }
+    enum CodingKeys: String, CodingKey { case insertAction, detectProfile, customExtensions, defaultProfile, compareFolders, onboarded, hasTemplates }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         insertAction = try c.decodeIfPresent(InsertAction.self, forKey: .insertAction) ?? .panel
@@ -44,6 +46,21 @@ public struct AppSettings: Codable, Equatable, Sendable {
         defaultProfile = try c.decodeIfPresent(UUID.self, forKey: .defaultProfile)
         compareFolders = try c.decodeIfPresent([String].self, forKey: .compareFolders) ?? []
         onboarded = try c.decodeIfPresent(Bool.self, forKey: .onboarded) ?? false
+        hasTemplates = try c.decodeIfPresent(Bool.self, forKey: .hasTemplates) ?? false
+    }
+}
+
+/// Settings of this Mac alone. They are not part of the shared configuration.
+public struct MacSettings: Codable, Equatable, Sendable {
+    /// Without it, Rawkive in the background is only visible while it works on a card.
+    public var menuBarIcon = true
+    /// The app that opens finished projects.
+    public var openWith: String?
+    public init() {}
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        menuBarIcon = try c.decodeIfPresent(Bool.self, forKey: .menuBarIcon) ?? true
+        openWith = try c.decodeIfPresent(String.self, forKey: .openWith)
     }
 }
 
@@ -66,6 +83,12 @@ public struct Store: Sendable {
         let aside = folder.appendingPathComponent("\(name)-unreadable-\(Int(Date().timeIntervalSince1970)).json")
         try? FileManager.default.moveItem(at: url, to: aside)
         return nil
+    }
+
+    /// Keeps a file as it was before a new version changes its format. Does nothing the second time.
+    public func keepCopy(_ name: String, as copy: String, ifContains old: String) {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent(name + ".json")), data.range(of: Data(old.utf8)) != nil else { return }
+        try? FileManager.default.copyItem(at: folder.appendingPathComponent(name + ".json"), to: folder.appendingPathComponent(copy + ".json"))
     }
 
     public func save<T: Encodable>(_ value: T, _ name: String) throws {

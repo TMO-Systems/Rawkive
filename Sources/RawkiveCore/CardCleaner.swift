@@ -27,14 +27,16 @@ public struct CleanResult: Sendable {
 
 public enum CardCleaner {
     /// Finds every card file in the target folders by its full contents. Names do not matter.
-    public static func compare(_ contents: CardContents, with targets: [URL], cancel: CancelToken,
+    /// - Parameter second: the folder of the second copy. Files then need a copy in both places.
+    public static func compare(_ contents: CardContents, with targets: [URL], second: URL? = nil, cancel: CancelToken,
                                progress: @escaping (WorkProgress) -> Void) throws -> CompareResult {
         var result = CompareResult()
         let sizes = Set(contents.files.map(\.size))
         let card = contents.root.canonical.path
         var candidates: [Int64: [URL]] = [:]
         var seen = Set<String>()
-        for target in targets {
+        let other = second.map { $0.canonical.path + "/" }
+        for target in targets + (second.map { [$0] } ?? []) {
             let root = target.canonical
             let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey], options: [.skipsHiddenFiles]) { url, _ in
                 result.unreadable.append(url.path)
@@ -67,6 +69,7 @@ public enum CardCleaner {
             } catch let error as CancellationError { throw error } catch { return nil }
         }
 
+        let needsSecond = second != nil
         for group in contents.groups {
             var found: [VerifiedPair] = []
             for file in group.files {
@@ -74,12 +77,16 @@ public enum CardCleaner {
                 state.current = file.name
                 let before = state.doneBytes
                 if let options = candidates[file.size], let own = try fingerprint(file.url, { state.doneBytes += $0; progress(state) }) {
+                    var first: VerifiedPair.Copy?, second: VerifiedPair.Copy?
                     for url in options {
+                        let inSecond = other.map(url.path.hasPrefix) ?? false
+                        if inSecond ? second != nil : first != nil { continue }
                         guard let other = try fingerprint(url, { _ in }), other.0 == own.0,
                               (other.1.device, other.1.inode) != (own.1.device, own.1.inode) else { continue }
-                        found.append(VerifiedPair(source: file, copy: url, sourceStamp: own.1, copyStamp: other.1))
-                        break
+                        if inSecond { second = .init(url: url, stamp: other.1) } else { first = .init(url: url, stamp: other.1) }
+                        if first != nil, !needsSecond || second != nil { break }
                     }
+                    if let first, !needsSecond || second != nil { found.append(VerifiedPair(source: file, copy: first.url, sourceStamp: own.1, copyStamp: first.stamp, second: second)) }
                 }
                 state.doneBytes = before + file.size
                 state.doneFiles += 1
@@ -117,6 +124,10 @@ public enum CardCleaner {
             guard let copy = FileStamp(pair.copy), copy == pair.copyStamp else { keep("copy changed or missing"); continue }
             guard (source.device, source.inode) != (copy.device, copy.inode) else { keep("same file"); continue }
             if requireOtherVolume, source.device == copy.device { keep("copy is on the same volume"); continue }
+            if let second = pair.second {
+                guard let now = FileStamp(second.url), now == second.stamp else { keep(FileFailure.second + "copy changed or missing"); continue }
+                guard (source.device, source.inode) != (now.device, now.inode), !requireOtherVolume || source.device != now.device else { keep(FileFailure.second + "copy is on the same volume"); continue }
+            }
             guard unlink(pair.source.url.path) == 0 else { keep(String(cString: strerror(errno))); continue }
             result.deleted += 1
             result.deletedBytes += source.size
