@@ -386,7 +386,9 @@ final class Sandbox {
         here.skipKnown = true
         let a = try #require(ledger.first { $0.key.hasPrefix("a.jpg") }), new = here.basePath + "/umbenannt.jpg"
         try FileManager.default.moveItem(atPath: a.value[0], toPath: new)
-        #expect(try skipped(here, ledger) == 1 && skipped(here, ledger.merging([a.key: [new]]) { $0 + $1 }) == 2)
+        #expect(try skipped(here, ledger) == 2 && skipped(here, [:]) == 2)
+        try FileManager.default.removeItem(atPath: new)
+        #expect(try skipped(here, ledger) == 1)
     }
 
     @Test func settingsOfThisMacHaveDefaults() throws {
@@ -823,14 +825,14 @@ final class Sandbox {
     final class Two {
         let s: Sandbox, other: URL
         var p: Profile
-        init() throws { s = try Sandbox(); other = s.base.appendingPathComponent("other"); p = s.profile(); p.secondPath = other.path }
+        init() throws { s = try Sandbox(); other = s.base.appendingPathComponent("other"); p = s.profile(); p.backups = [BackupPlace(path: other.path)] }
         func copies(_ root: URL) -> [String] { ((FileManager.default.enumerator(atPath: root.path)?.allObjects as? [String]) ?? []).filter { !URL(fileURLWithPath: $0).pathExtension.isEmpty }.sorted() }
         /// Like the app: looks for what is there, then copies the rest.
         func run(_ project: String = "Projekt", remove: Bool = false) throws -> (result: CopyResult, plan: [PlannedGroup]) {
             let c = try CardScanner.scan(s.card), plan = try s.plan(p, project: project)
             let found = try Dictionary(uniqueKeysWithValues: KnownCopies.roots(c, p, cardID: "C").map { ($0.path, try KnownCopies.search($0, for: c.files, card: s.card, cancel: CancelToken())) })
-            func known(_ second: Bool) throws -> [String: String] { try KnownCopies.skipped(c, p, cardID: "C", second: second, ledger: [:], found: found) }
-            return (CopyEngine().run(plan, known: try known(false), knownSecond: try known(true), verifyKnown: remove, cancel: CancelToken()) { _ in }, plan)
+            func known(_ b: BackupPlace?) throws -> [String: String] { try KnownCopies.skipped(c, p, cardID: "C", in: b, ledger: [:], found: found) }
+            return (CopyEngine().run(plan, known: try known(nil), backups: try p.backups.map(known), order: p.backupOrder, verifyKnown: remove, cancel: CancelToken()) { _ in }, plan)
         }
     }
 
@@ -838,10 +840,10 @@ final class Sandbox {
         let t = try Two(); try t.s.put("DCIM/a.jpg"); try t.s.put("DCIM/a.arw"); try t.s.put("DCIM/b.mp4", String(repeating: "x", count: 9_000_000))
         var last = WorkProgress()
         let plan = try t.s.plan(t.p), r = CopyEngine().run(plan, cancel: CancelToken()) { last = $0 }
-        #expect(r.isComplete && r.copied == 3 && r.verified.count == 3 && r.verified.allSatisfy { $0.secondCopy != nil })
+        #expect(r.isComplete && r.copied == 3 && r.verified.count == 3 && r.verified.allSatisfy { $0.backupCopies.count == 1 })
         #expect(t.copies(t.other) == t.copies(t.s.target) && t.copies(t.other).count == 3)
         for f in t.copies(t.other) { #expect(try Data(contentsOf: t.other.appendingPathComponent(f)) == Data(contentsOf: t.s.target.appendingPathComponent(f))) }
-        #expect(last.doneBytes == last.totalBytes && last.doneFiles == 3 && r.copiedBytes == last.totalBytes / 2)
+        #expect(last.doneBytes == last.totalBytes && last.doneFiles == 3 && r.copiedBytes == last.size && last.totalBytes == last.size * 4)
         #expect(r.copies.values.allSatisfy { $0.count == 2 })
         let again = try t.run().result
         #expect(again.copied == 0 && again.alreadyThere == 3)
@@ -849,7 +851,7 @@ final class Sandbox {
 
     @Test func aMissingSecondCopyIsMadeLater() throws {
         let t = try Two(); try t.s.put("DCIM/a.jpg"); try t.s.put("DCIM/b.jpg")
-        t.p.secondPath = ""; _ = try t.run("Hochzeit"); t.p.secondPath = t.other.path
+        let backups = t.p.backups; t.p.backups = []; _ = try t.run("Hochzeit"); t.p.backups = backups
         let r = try t.run("Ganz anders").result
         #expect(r.isComplete && r.copied == 2)
         #expect(t.copies(t.s.target) == ["Hochzeit/Fotos/a.jpg", "Hochzeit/Fotos/b.jpg"], "The first copy is not made again")
@@ -864,7 +866,7 @@ final class Sandbox {
         let c = try CardScanner.scan(t.s.card), path = t.other.appendingPathComponent("Projekt/Fotos/a.jpg").path
         t.p.skipAnywhere = true
         #expect(try KnownCopies.skipped(c, t.p, cardID: "C", ledger: [c.files[0].ledgerKey: [path]], found: [:]).isEmpty)
-        #expect(try KnownCopies.skipped(c, t.p, cardID: "C", second: true, ledger: [c.files[0].ledgerKey: [path]], found: [:]).count == 1)
+        #expect(try KnownCopies.skipped(c, t.p, cardID: "C", in: t.p.backups[0], ledger: [c.files[0].ledgerKey: [path]], found: [:]).count == 1)
     }
 
     @Test func aFailingSecondDriveKeepsTheFirstCopyAndTheCard() throws {
@@ -873,7 +875,7 @@ final class Sandbox {
         try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: t.other.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: t.other.path) }
         let (r, plan) = try t.run(remove: true)
-        #expect(!r.isComplete && r.copied == 2 && r.failures.count == 2 && r.secondFailures == 2)
+        #expect(!r.isComplete && r.copied == 2 && r.failures.count == 2 && r.backupFailures() == 2 && r.mainFailures == 0)
         #expect(t.copies(t.s.target).count == 2 && r.verified.isEmpty && CardCleaner.removable(after: r, plan: plan).isEmpty)
     }
 
@@ -884,13 +886,13 @@ final class Sandbox {
         let bad = t.other.appendingPathComponent("Projekt/Fotos/b.jpg"), date = try FileManager.default.attributesOfItem(atPath: bad.path)[.modificationDate]!
         var data = try Data(contentsOf: bad); data[data.count - 1] ^= 1; try data.write(to: bad); try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: bad.path)
         let plan = try t.s.plan(t.p), ids = Dictionary(uniqueKeysWithValues: plan.flatMap(\.files).map { ($0.file.id, $0) })
-        let r = CopyEngine().run(plan, known: ids.mapValues { $0.url(suffix: 1).path }, knownSecond: ids.mapValues { $0.second!.appendingPathComponent($0.file.name).path }, verifyKnown: true, cancel: CancelToken()) { _ in }
+        let r = CopyEngine().run(plan, known: ids.mapValues { $0.url(suffix: 1).path }, backups: [ids.mapValues { $0.url(in: t.p.backups[0], suffix: 1).path }], verifyKnown: true, cancel: CancelToken()) { _ in }
         #expect(r.isComplete && r.copied == 1 && r.alreadyThere == 2, "The damaged one is copied again under a new name")
         let pairs = CardCleaner.removable(after: r, plan: plan)
-        #expect(pairs.count == 3 && pairs.first { $0.source.name == "b.jpg" }?.secondCopy?.lastPathComponent == "b_2.jpg")
+        #expect(pairs.count == 3 && pairs.first { $0.source.name == "b.jpg" }?.backupCopies.first?.lastPathComponent == "b_2.jpg")
         try FileManager.default.removeItem(at: t.other.appendingPathComponent("Projekt/Fotos/c.jpg"))
         let d = CardCleaner.delete(pairs, cardRoot: t.s.card, requireOtherVolume: false)
-        #expect(d.deleted == 2 && d.kept == [FileFailure(path: "DCIM/c.jpg", reason: "second copy: copy changed or missing")])
+        #expect(d.deleted == 2 && d.kept == [FileFailure(path: "DCIM/c.jpg", reason: "backup: copy changed or missing")])
         #expect(t.s.has("DCIM/c.jpg", in: t.s.card))
     }
 
@@ -898,7 +900,7 @@ final class Sandbox {
         let t = try Two(); try t.s.put("DCIM/a.jpg"); try t.s.put("DCIM/b.jpg"); _ = try t.run()
         try FileManager.default.removeItem(at: t.other.appendingPathComponent("Projekt/Fotos/b.jpg"))
         let c = try CardScanner.scan(t.s.card)
-        let both = try CardCleaner.compare(c, with: [t.s.target], second: t.other, cancel: CancelToken()) { _ in }
+        let both = try CardCleaner.compare(c, with: [t.s.target], backups: [t.other], cancel: CancelToken()) { _ in }
         #expect(both.removable.map(\.source.name) == ["a.jpg"])
         #expect(try CardCleaner.compare(c, with: [t.s.target], cancel: CancelToken()) { _ in }.removable.count == 2)
     }
@@ -906,14 +908,14 @@ final class Sandbox {
     @Test func spaceAndWrongFolders() throws {
         let t = try Two(); try t.s.put("DCIM/a.jpg", "12345")
         #expect(try CopyEngine().space(t.s.plan(t.p)).map(\.needed) == [10], "Both copies on one drive need room twice")
-        for path in [t.s.target.path, t.s.target.path + "/Kopie", t.s.base.path] { t.p.secondPath = path; #expect(throws: PlanError.secondOverlaps) { try t.s.plan(t.p) } }
-        t.p.secondPath = t.s.card.path + "/x"; #expect(throws: PlanError.destinationOnCard) { try t.s.plan(t.p) }
-        t.p.secondPath = "/Volumes/Gibt es nicht \(UUID())/x"; #expect(throws: PlanError.self) { try t.s.plan(t.p) }
-        var p = Profile(name: "A"); p.secondPath = "/h/a/Zwei"
+        for path in [t.s.target.path, t.s.target.path + "/Kopie", t.s.base.path] { t.p.backups = [BackupPlace(path: path)]; #expect(throws: PlanError.backupOverlaps) { try t.s.plan(t.p) } }
+        t.p.backups = [BackupPlace(path: t.s.card.path + "/x")]; #expect(throws: PlanError.destinationOnCard) { try t.s.plan(t.p) }
+        t.p.backups = [BackupPlace(path: "/Volumes/Gibt es nicht \(UUID())/x")]; #expect(throws: PlanError.self) { try t.s.plan(t.p) }
+        var p = Profile(name: "A"); p.backups = [BackupPlace(path: "/h/a/Zwei")]
         let mine = SharedConfig(settings: AppSettings(), profiles: [p], home: "/h/a")
-        #expect(mine.profiles[0].secondPath == "~/Zwei" && mine.local(home: "/h/b").profiles[0].secondPath == "/h/b/Zwei")
-        p.secondPath = ""
-        #expect(SharedConfig.risks(from: mine, to: SharedConfig(settings: AppSettings(), profiles: [p], home: "/h/a")) == [.noSecondCopy(template: "A")])
+        #expect(mine.profiles[0].backups[0].path == "~/Zwei" && mine.local(home: "/h/b").profiles[0].backups[0].path == "/h/b/Zwei")
+        p.backups = []
+        #expect(SharedConfig.risks(from: mine, to: SharedConfig(settings: AppSettings(), profiles: [p], home: "/h/a")) == [.noBackup(template: "A", path: "~/Zwei")])
     }
 }
 
@@ -921,18 +923,18 @@ final class Sandbox {
     @Test func theReportNeverNamesAnything() throws {
         let s = try Sandbox()
         try s.put("DCIM/GeheimAuftrag.JPG"); try s.put("DCIM/GeheimAuftrag.geheimendung"); try s.put("DCIM/GeheimClip.MP4")
-        var p = s.profile(); p.name = "GeheimVorlage"; p.secondPath = "/Volumes/GeheimPlatte/x"; p.cardPaths = ["GeheimKarte": "/GeheimPfad"]
+        var p = s.profile(); p.name = "GeheimVorlage"; p.backups = [BackupPlace(path: "/Volumes/GeheimPlatte/x", layout: .card)]; p.cardPaths = ["GeheimKarte": "/GeheimPfad"]
         var d = Diagnostics()
         d.version = "1.2.3"; d.settings.customExtensions = ["geheim": .photo]; d.settings.compareFolders = ["/GeheimPfad"]
         d.cards = [(try CardScanner.scan(s.card), p, Diagnostics.Drive(s.card), false)]
         d.history = [HistoryEntry(kind: .copy, card: "GeheimKarte", profile: "GeheimVorlage", project: "GeheimProjekt", copied: 2, folders: ["/GeheimPfad"], failures: [
-            FileFailure(path: "GeheimDatei", reason: "checksum mismatch"), FileFailure(path: "GeheimDatei", reason: FileFailure.second + "No space left on device"),
+            FileFailure(path: "GeheimDatei", reason: "checksum mismatch"), FileFailure(path: "GeheimDatei", reason: FileFailure.backup + "No space left on device", place: "/GeheimPfad"),
             FileFailure(path: "GeheimDatei", reason: "The file “GeheimDatei” could not be saved."), FileFailure(path: "x", reason: "nicht lesbar")])]
         let text = d.text
         #expect(!text.lowercased().contains("geheim"), "\(text)")
         #expect(!text.contains(NSUserName()) && !text.contains("/") && !text.contains(s.base.lastPathComponent), "\(text)")
-        #expect(text.contains("Rawkive 1.2.3") && text.contains("jpg 1") && text.contains("Unknown files: other 1") && text.contains("Second copy: not connected"))
-        #expect(text.contains("checksum mismatch 1") && text.contains("second copy: No space left on device 1") && text.contains("other 1") && text.contains("could not be read 1"), "\(text)")
+        #expect(text.contains("Rawkive 1.2.3") && text.contains("jpg 1") && text.contains("Unknown files: other 1") && text.contains("Backup 1, like the card: not connected"))
+        #expect(text.contains("checksum mismatch 1") && text.contains("backup: No space left on device 1") && text.contains("other 1") && text.contains("could not be read 1"), "\(text)")
     }
 
     @Test func theReportTellsWhatIsWrong() throws {

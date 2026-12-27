@@ -26,7 +26,7 @@ body:
         - "Files are missing or were skipped / Dateien fehlen oder wurden übersprungen"
         - "Wrong folder, name or date / Falscher Ordner, Name oder falsches Datum"
         - "Copying stops or reports errors / Kopieren bricht ab oder meldet Fehler"
-        - "Second copy or network drive / Zweite Kopie oder Netzlaufwerk"
+        - "Backup or network drive / Backup oder Netzlaufwerk"
         - "Slow / Langsam"
         - "Rawkive crashes or does not open / Rawkive stürzt ab oder öffnet sich nicht"
         - "Installation or update / Installation oder Update"

@@ -97,35 +97,64 @@ struct PathField: View {
     }
 }
 
-/// Writes every file to a second drive as well.
-struct SecondCopyField: View {
+/// Other places that get every file.
+struct BackupsField: View {
     @Binding var profile: Profile
     var small = false
+    /// Set for one import. A missing drive can be left out there.
+    var session: CardSession?
+    private var height: CGFloat { small ? 36 : 48 }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            PathField(path: $profile.secondPath, empty: L("No second copy", "Keine zweite Kopie"), clearable: true, clearLabel: L("Make no second copy", "Keine zweite Kopie machen"), height: small ? 36 : 48)
-                .accessibilityLabel(L("Folder for the second copy", "Ordner für die zweite Kopie")).accessibilityValue(profile.secondPath)
-            if sameDrive {
-                Text(L("This is the same drive as the first copy. If it fails, both are gone.", "Das ist dasselbe Laufwerk wie bei der ersten Kopie. Geht es kaputt, sind beide weg.")).font(.lexend(13)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: small ? 8 : 12) {
+            ForEach(profile.backups) { b in
+                VStack(alignment: .leading, spacing: 6) {
+                    PathField(path: path(b), clearable: true, clearLabel: L("Remove this backup", "Dieses Backup entfernen"), height: height)
+                        .accessibilityLabel(L("Folder for a backup", "Ordner für ein Backup")).accessibilityValue(b.path)
+                    SelectField(text: b.layout.title, height: small ? 30 : 38) { ForEach(BackupPlace.Layout.allCases) { l in Button(l.title) { change(b) { $0.layout = l } } } }
+                        .accessibilityLabel(L("Folders of the backup", "Ordner des Backups")).accessibilityValue(b.layout.title)
+                    state(b)
+                }
             }
+            if profile.backups.count > 0 {
+                SelectField(text: profile.backupOrder.title, height: small ? 30 : 38) { ForEach(BackupOrder.allCases) { o in Button(o.title) { profile.backupOrder = o } } }
+                    .accessibilityLabel(L("Order", "Reihenfolge")).accessibilityValue(profile.backupOrder.title)
+            }
+            Button { if let p = chooseFolder(start: profile.backups.last?.path ?? "") { profile.backups.append(BackupPlace(path: p)) } } label: {
+                Label(L("Backup Place", "Backup-Ort"), systemImage: "plus")
+            }.buttonStyle(SideButton(height: small ? 32 : 40)).accessibilityLabel(L("Add a backup place", "Backup-Ort hinzufügen"))
         }
     }
 
-    private var sameDrive: Bool {
-        guard let second = profile.second, !profile.basePath.isEmpty else { return false }
+    @ViewBuilder private func state(_ b: BackupPlace) -> some View {
+        if let drive = PathPlanner.missingVolume(b.url) {
+            if let session, session.active.backups.contains(where: { $0.id == b.id }) {
+                Button(L("Import Without “\(drive)” This Time", "Diesmal ohne „\(drive)“")) { session.leaveOut(b) }.buttonStyle(SideButton(height: 36))
+                    .help(L("The template stays as it is, and the originals stay on the card.", "Die Vorlage bleibt, wie sie ist, und die Originale bleiben auf der Karte."))
+            } else if session != nil { note(L("Left out this time. The originals stay on the card.", "Wird diesmal ausgelassen. Die Originale bleiben auf der Karte.")) }
+            else { note(L("“\(drive)” is not connected.", "„\(drive)“ ist nicht verbunden.")) }
+        } else if sameDrive(b) { note(L("This is the same drive as the main place. If it fails, both are gone.", "Das ist dasselbe Laufwerk wie beim Hauptort. Geht es kaputt, sind beide weg.")) }
+    }
+    private func note(_ text: String) -> some View { Text(text).font(.lexend(13)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true) }
+
+    private func change(_ b: BackupPlace, _ how: (inout BackupPlace) -> Void) { if let i = profile.backups.firstIndex(where: { $0.id == b.id }) { how(&profile.backups[i]) } }
+    /// Without a folder the backup is gone.
+    private func path(_ b: BackupPlace) -> Binding<String> {
+        Binding(get: { b.path }, set: { new in if new.isEmpty { profile.backups.removeAll { $0.id == b.id } } else { change(b) { $0.path = new } } })
+    }
+
+    private func sameDrive(_ b: BackupPlace) -> Bool {
         func drive(_ url: URL) -> URL? { try? url.resourceValues(forKeys: [.volumeURLKey]).volume }
-        guard let a = drive(second), let b = drive(URL(fileURLWithPath: profile.basePath)) else { return false }
-        return a == b
+        guard !profile.basePath.isEmpty, let one = drive(b.url), let two = drive(URL(fileURLWithPath: profile.basePath)) else { return false }
+        return one == two
     }
 }
 
-/// For the day the second drive was left at home.
-struct WithoutSecondButton: View {
-    let session: CardSession
-    var body: some View {
-        Button(L("Import Without a Second Copy", "Diesmal ohne zweite Kopie")) { session.job.secondPath = "" }.buttonStyle(SideButton(height: 36))
-            .help(L("Only for this import. The template stays as it is.", "Nur für diesen Import. Die Vorlage bleibt, wie sie ist."))
-    }
+extension BackupPlace.Layout {
+    var title: String { self == .project ? L("Same folders as the project", "Ordner wie im Projekt") : L("Folders and names as on the card", "Ordner und Namen wie auf der Karte") }
+}
+extension BackupOrder {
+    var title: String { self == .mainFirst ? L("Main place first, then the backups", "Erst der Hauptort, dann die Backups") : L("All places at the same time", "Alle Orte gleichzeitig") }
 }
 
 /// White if chosen. Used for single and multiple choice.
@@ -480,11 +509,10 @@ struct RunEditor: View {
                 }.transition(.identity)
             }
             VStack(alignment: .leading, spacing: 6) {
-                Text(L("Second copy to", "Zweite Kopie nach")).font(.lexend(13, .medium))
-                SecondCopyField(profile: $session.job, small: small)
-                // The large window has this button next to the message.
-                if session.missingSecond != nil { if small { WithoutSecondButton(session: session) } } else if session.onlySecond > 0 {
-                    Text(L("\(files(session.onlySecond)) only lack the second copy.", session.onlySecond == 1 ? "Bei 1 Datei fehlt nur noch die zweite Kopie." : "Bei \(session.onlySecond) Dateien fehlt nur noch die zweite Kopie.")).font(.lexend(13)).foregroundStyle(Theme.muted)
+                Text(session.job.backups.isEmpty ? L("No backup yet", "Noch kein Backup") : L("Backups to", "Backups nach")).font(.lexend(13, .medium))
+                BackupsField(profile: $session.job, small: small, session: session)
+                if session.missingBackups.isEmpty, session.onlyBackups > 0 {
+                    Text(L("\(files(session.onlyBackups)) only lack a backup.", session.onlyBackups == 1 ? "Bei 1 Datei fehlt nur noch ein Backup." : "Bei \(session.onlyBackups) Dateien fehlt nur noch ein Backup.")).font(.lexend(13)).foregroundStyle(Theme.muted)
                 }
             }
             ForEach(session.space.filter { $0.needed > 0 }) { s in

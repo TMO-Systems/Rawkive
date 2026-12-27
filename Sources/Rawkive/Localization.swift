@@ -58,7 +58,10 @@ extension DeviceKind {
 /// Reasons come from the core in English.
 func localizedReason(_ reason: String) -> String {
     guard isGerman else { return reason }
-    if reason.hasPrefix(FileFailure.second) { return "zweite Kopie: " + localizedReason(String(reason.dropFirst(FileFailure.second.count))) }
+    // "second copy" is in the history of versions before 0.21.
+    for (prefix, text) in [(FileFailure.backup, "Backup: "), ("second copy: ", "zweite Kopie: "), (FileFailure.reading, "nicht lesbar, ")] where reason.hasPrefix(prefix) {
+        return text + localizedReason(String(reason.dropFirst(prefix.count)))
+    }
     return [
         "changed while reading": "hat sich beim Lesen verändert", "checksum mismatch": "Prüfsumme stimmt nicht",
         "not on the card": "liegt nicht auf der Karte", "changed on the card": "wurde auf der Karte verändert",

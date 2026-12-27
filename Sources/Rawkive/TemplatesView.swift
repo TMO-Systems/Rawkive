@@ -55,9 +55,9 @@ struct TemplatesView: View {
                 VStack(alignment: .leading, spacing: 36) {
                     general(p)
                     VStack(alignment: .leading, spacing: 12) {
-                        Heading(L("Second copy", "Zweite Kopie"))
-                        SecondCopyField(profile: p)
-                        Text(L("Writes every file to a second drive in the same pass, with the same folders.", "Schreibt jede Datei im selben Durchgang auf ein zweites Laufwerk, mit denselben Ordnern.")).font(.lexend(13)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                        Heading("Backups")
+                        BackupsField(profile: p)
+                        Text(L("Every file also goes to these places and is checked there. Rawkive reads from the card or from the main place, whichever is faster.", "Jede Datei kommt auch an diese Orte und wird dort geprüft. Rawkive liest dafür von der Karte oder vom Hauptort, je nachdem, was schneller ist.")).font(.lexend(13)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                     }.id(id)
                     VStack(alignment: .leading, spacing: 12) {
                         Heading(L("Afterwards open the project with", "Danach Projekt öffnen mit"))
@@ -72,7 +72,7 @@ struct TemplatesView: View {
                         option(L("Eject the card afterwards", "Karte danach auswerfen"), p.ejectAfterCopy)
                         option(L("Delete originals afterwards", "Originale danach löschen"), p.deleteAfterCopy)
                         if p.wrappedValue.deleteAfterCopy {
-                            Text(L("Only files with a verified copy are deleted, and only after your click. With a second copy, both have to be verified. This cannot be undone.", "Gelöscht werden nur Dateien mit geprüfter Kopie, bei einer zweiten Kopie müssen beide geprüft sein, und erst nach deinem Klick. Das lässt sich nicht rückgängig machen.")).font(.lexend(13)).foregroundStyle(Theme.muted).padding(.top, 12).fixedSize(horizontal: false, vertical: true)
+                            Text(L("Only files with a verified copy are deleted, and only after your click. With backups, all of them have to be verified. This cannot be undone.", "Gelöscht werden nur Dateien mit geprüfter Kopie, und erst nach deinem Klick. Gibt es Backups, müssen alle geprüft sein. Das lässt sich nicht rückgängig machen.")).font(.lexend(13)).foregroundStyle(Theme.muted).padding(.top, 12).fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     SelectionEditor(profile: p).id(id)

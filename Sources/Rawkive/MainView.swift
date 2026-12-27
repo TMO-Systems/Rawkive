@@ -161,7 +161,7 @@ struct FailureRows: View {
     let list: [FileFailure]
     var body: some View {
         ForEach(list.prefix(100), id: \.self) { f in
-            HStack { Text(f.path).lineLimit(1).truncationMode(.middle); Spacer(); Text(localizedReason(f.reason)).foregroundStyle(Theme.muted) }.textSelection(.enabled)
+            HStack { Text(f.path).lineLimit(1).truncationMode(.middle); Spacer(); Text(localizedReason(f.reason) + (f.place.map { " (" + driveName($0) + ")" } ?? "")).foregroundStyle(Theme.muted) }.textSelection(.enabled)
         }
         if list.count > 100 { Text(L("and \(list.count - 100) more", "und \(list.count - 100) weitere")).foregroundStyle(Theme.muted) }
     }

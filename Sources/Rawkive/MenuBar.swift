@@ -230,7 +230,7 @@ struct CardPanelView: View {
     /// The card was pulled out.
     var gone: () -> Void = {}
 
-    private var deletes: Bool { session.job.deleteAfterCopy && !session.volume.readOnly }
+    private var deletes: Bool { session.deletes }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -300,7 +300,11 @@ struct CardPanelView: View {
                 Text(L("\(session.progress.doneFiles) of \(session.progress.totalFiles) files", "\(session.progress.doneFiles) von \(session.progress.totalFiles) Dateien")).font(.lexend(13)).foregroundStyle(Theme.muted)
             }
             Bar(fraction: session.progress.fraction)
+            if let t = session.roundTitle { Text(t).font(.lexend(13)).foregroundStyle(Theme.muted).lineLimit(1) }
+            if let note = session.safeNote { Notice(text: note, icon: "checkmark.circle.fill") }
+            if let m = session.message { Notice(text: m, icon: "exclamationmark.triangle.fill") }
             HStack(spacing: 8) {
+                if session.cardFree { ReleaseButton(session: session) }
                 Spacer()
                 Button(L("Cancel", "Abbrechen")) { session.stop() }.buttonStyle(SideButton(height: 36))
                 if session.phase == .copying { Button(session.paused ? L("Resume", "Fortsetzen") : L("Pause", "Pausieren")) { session.togglePause() }.buttonStyle(MainButton(height: 36)) }
@@ -323,7 +327,7 @@ struct CardPanelView: View {
             if let p = preview.problem { Notice(text: p, icon: "exclamationmark.triangle.fill") }
             else { KnownNote(session: session) }
             Toggle(L("Delete originals afterwards", "Originale danach löschen"), isOn: $session.job.deleteAfterCopy).font(.lexend(14)).disabled(session.volume.readOnly)
-                    if deletes { Text(L("Only with a verified copy. This cannot be undone.", "Nur mit geprüfter Kopie. Das ist endgültig.")).font(.lexend(13)).foregroundStyle(Theme.muted) }
+                    if session.job.deleteAfterCopy, !session.volume.readOnly { DeleteHint(session: session) }
             Toggle(L("Eject the card afterwards", "Karte danach auswerfen"), isOn: $session.job.ejectAfterCopy).font(.lexend(14))
                 }
             }
@@ -345,8 +349,9 @@ struct CardPanelView: View {
             Text(session.job.verifyCopies || session.deletion != nil ? L("Copied and verified: \(files(r.copied)). Already there: \(r.alreadyThere).", "Kopiert und geprüft: \(files(r.copied)). Schon da: \(r.alreadyThere).") : L("Copied: \(files(r.copied)). Already there: \(r.alreadyThere).", "Kopiert: \(files(r.copied)). Schon da: \(r.alreadyThere)."))
             if r.isComplete { LeftBehindNote(session: session) }
             if !r.unreadable.isEmpty { UnreadableNote(session: session) }
-            if let s = session.secondState(r) { Text(L("Second copy: ", "Zweite Kopie: ") + s).lineLimit(2).truncationMode(.middle) }
-            if r.failures.count > r.secondFailures { Text(L("Not copied: \(files(r.failures.count - r.secondFailures)). Nothing was deleted.", "Nicht kopiert: \(files(r.failures.count - r.secondFailures)). Es wurde nichts gelöscht.")) }
+            ForEach(session.backupStates(r), id: \.id) { Text($0.name + ": " + $0.state).lineLimit(2).truncationMode(.middle) }
+            AfterNotes(session: session, result: r)
+            if r.mainFailures > 0 { Text(L("Not copied: \(files(r.mainFailures)). Nothing was deleted.", "Nicht kopiert: \(files(r.mainFailures)). Es wurde nichts gelöscht.")) }
             if let d = session.deletion { Text(L("Originals deleted: \(d.deleted), kept: \(d.kept.count).", "Originale gelöscht: \(d.deleted), behalten: \(d.kept.count).")) }
             Text(session.cardNote(r))
             EditorNote(session: session, height: 36)

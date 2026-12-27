@@ -60,10 +60,10 @@ struct TidyView: View {
                     if session.comparedFolders != model.settings.compareFolders { Section { Text(L("Compared with ", "Verglichen mit ") + session.comparedFolders.map(shortPath).joined(separator: ", ")) } }
                     list(c)
                 }
-            }.onAppear { if let c = session.comparison, !c.groups.contains(where: { $0.status != .present }) { filter = .present } }.settingsForm().frame(maxWidth: 760).padding(.horizontal, 28)
+            }.onAppear { if let c = session.comparison { filter = first(c) } }.settingsForm().frame(maxWidth: 760).padding(.horizontal, 28)
             Line().padding(.horizontal, 48)
             HStack {
-                Button(L("Compare", "Abgleichen")) { Task { await session.compare(with: model.settings.compareFolders); if session.comparison?.groups.contains(where: { $0.status == .missing }) == false { filter = .present } } }
+                Button(L("Compare", "Abgleichen")) { Task { await session.compare(with: model.settings.compareFolders); if let c = session.comparison { filter = first(c) } } }
                     .buttonStyle(MainButton()).disabled(model.settings.compareFolders.isEmpty)
                 Spacer()
                 if let pairs = session.comparison?.removable, !pairs.isEmpty {
@@ -72,12 +72,15 @@ struct TidyView: View {
                         .confirmationDialog(L("Delete \(files(pairs.count)) from “\(session.volume.name)”?", "\(files(pairs.count)) von „\(session.volume.name)“ löschen?"), isPresented: $confirming) {
                             Button(L("Delete for Good", "Endgültig löschen"), role: .destructive) { Task { await session.deleteCompared() } }
                         } message: {
-                            Text((session.job.second != nil && pairs.contains { !$0.hasSecond } ? L("The template wants two copies, but only one was looked for. ", "Die Vorlage will zwei Kopien, gesucht wurde nur eine. ") : "") + L("\(bytes(pairs.reduce(0) { $0 + $1.source.size })). Identical copies are in: \(places(pairs)). This cannot be undone.", "\(bytes(pairs.reduce(0) { $0 + $1.source.size })). Identische Kopien liegen in: \(places(pairs)). Das lässt sich nicht rückgängig machen."))
+                            Text((pairs.contains { $0.backupCopies.count < session.job.backups.count } ? L("The template wants backups, but only one copy was looked for. ", "Die Vorlage will Backups, gesucht wurde aber nur eine Kopie. ") : "") + L("\(bytes(pairs.reduce(0) { $0 + $1.source.size })). Identical copies are in: \(places(pairs)). This cannot be undone.", "\(bytes(pairs.reduce(0) { $0 + $1.source.size })). Identische Kopien liegen in: \(places(pairs)). Das lässt sich nicht rückgängig machen."))
                         }
                 }
             }.padding(.horizontal, 48).padding(.vertical, 24)
         }
     }
+
+    /// Opens the list that matters most.
+    private func first(_ c: CompareResult) -> CompareStatus { [.missing, .partial, .remembered].first { s in c.groups.contains { $0.status == s } } ?? .present }
 
     private func add(_ p: String) {
         if !model.settings.compareFolders.contains(p) { model.settings.compareFolders.append(p) }
@@ -95,8 +98,11 @@ struct TidyView: View {
                 Text(L("Missing", "Fehlt") + " (\(c.groups.filter { $0.status == .missing }.count))").tag(CompareStatus.missing)
                 Text(L("Incomplete", "Unvollständig") + " (\(c.groups.filter { $0.status == .partial }.count))").tag(CompareStatus.partial)
                 Text(L("Saved", "Gesichert") + " (\(c.groups.filter { $0.status == .present }.count))").tag(CompareStatus.present)
+                let old = c.groups.filter { $0.status == .remembered }.count
+                if old > 0 { Text(L("Copied before", "Früher kopiert") + " (\(old))").tag(CompareStatus.remembered) }
             }.pickerStyle(.segmented).labelsHidden()
             let shown = c.groups.filter { $0.status == filter }
+            if filter == .remembered { Notice(text: L("Exactly these recordings were copied and checked before. Their copies are not in these folders or only in the cloud, so Rawkive cannot tell whether they are still fine. The originals stay.", "Genau diese Aufnahmen wurden schon einmal geprüft kopiert. Ihre Kopien liegen nicht in diesen Ordnern oder nur in der Cloud. Ob sie heute noch heil sind, kann Rawkive nicht sagen. Die Originale bleiben."), icon: "clock.arrow.circlepath") }
             ForEach(shown.prefix(500)) { g in
                 LabeledContent {
                     Text(g.found.first.map { shortPath($0.copy.path) } ?? bytes(g.group.files.reduce(0) { $0 + $1.size })).lineLimit(1).truncationMode(.middle)
@@ -106,7 +112,8 @@ struct TidyView: View {
                 }
             }
             if shown.count > 500 { Text(L("and \(shown.count - 500) more", "und \(shown.count - 500) weitere")).foregroundStyle(.secondary) }
-            if c.skippedCloudFiles > 0 { Notice(text: L("\(c.skippedCloudFiles) cloud files are not on this Mac and were not compared.", "\(c.skippedCloudFiles) Cloud-Dateien liegen nicht auf diesem Mac und wurden nicht verglichen."), icon: "icloud") }
+            if c.cloudOnly > 0 { Notice(text: cloudKeeps(c.cloudOnly), icon: "icloud") }
+            else if c.skippedCloudFiles > 0 { Notice(text: L("\(c.skippedCloudFiles) cloud files are not on this Mac and were not compared.", "\(c.skippedCloudFiles) Cloud-Dateien liegen nicht auf diesem Mac und wurden nicht verglichen."), icon: "icloud") }
             if !c.unreadable.isEmpty { Notice(text: L("Could not be read: \(folders(c.unreadable.count)).", "Nicht lesbar: \(folders(c.unreadable.count))."), icon: "exclamationmark.triangle.fill") }
         } header: { Text(L("Recordings", "Aufnahmen")) }
     }

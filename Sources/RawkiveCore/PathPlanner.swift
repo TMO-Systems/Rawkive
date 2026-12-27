@@ -2,7 +2,7 @@ import Foundation
 
 public struct PlannedFile: Sendable {
     public let file: MediaFile
-    public let folder: URL
+    public internal(set) var folder: URL
     public var stem: String
     /// The kind of recording that decided about the folder.
     public var kind: MediaCategory = .sidecar
@@ -14,13 +14,21 @@ public struct PlannedFile: Sendable {
     public var home: URL?
     /// The main folder this file is sorted into.
     public var root: URL?
-    /// The main folder of the second copy.
-    public var secondRoot: URL?
-    /// Where the second copy goes. Nil without one.
-    public var second: URL? { secondRoot.map { Self.mirror(folder, from: root, to: $0) } }
+    public var backups: [BackupPlace] = []
+    /// For backups that look like the card: the folder of this card in there, by the identifier of the backup.
+    var cardFolders: [UUID: URL] = [:]
 
-    /// The project folder of the second copy.
-    public var secondHome: URL? { secondRoot.map { Self.mirror(home ?? folder, from: root, to: $0) } }
+    /// The folder in a backup.
+    public func folder(in backup: BackupPlace) -> URL {
+        guard backup.layout == .card else { return Self.mirror(folder, from: root, to: backup.url) }
+        let below = (file.relativePath as NSString).deletingLastPathComponent, home = home(in: backup)
+        return below.isEmpty ? home : home.appendingPathComponent(below, isDirectory: true)
+    }
+
+    /// The project folder in a backup, or the folder of the card.
+    public func home(in backup: BackupPlace) -> URL {
+        backup.layout == .card ? cardFolders[backup.id] ?? backup.url : Self.mirror(home ?? folder, from: root, to: backup.url)
+    }
 
     /// The same subfolder below another main folder.
     static func mirror(_ folder: URL, from root: URL?, to other: URL) -> URL {
@@ -28,12 +36,17 @@ public struct PlannedFile: Sendable {
         return other.appendingPathComponent(String(folder.path.dropFirst(root.path.count + 1)), isDirectory: true)
     }
 
-    /// The second copy of a file whose first copy already exists. It gets the same folder and name, whatever the project is called now.
-    func secondLike(_ first: URL) -> PlannedFile? {
-        guard let root = root?.canonical, let secondRoot else { return nil }
-        let first = first.canonical
-        guard first.path.hasPrefix(root.path + "/") else { return nil }
-        return PlannedFile(file: file, folder: Self.mirror(first.deletingLastPathComponent(), from: root, to: secondRoot), stem: first.deletingPathExtension().lastPathComponent)
+    /// The name in a backup.
+    /// - Parameter first: the copy in the main place, if there is one. The backup gets the same folder and name, whatever the project is called now.
+    func url(in backup: BackupPlace, suffix: Int, like first: URL? = nil) -> URL {
+        var copy = self
+        copy.folder = folder(in: backup)
+        if backup.layout == .card { copy.stem = file.stem }
+        else if let first = first?.canonical, let root = root?.canonical, first.path.hasPrefix(root.path + "/") {
+            copy.folder = Self.mirror(first.deletingLastPathComponent(), from: root, to: backup.url)
+            copy.stem = first.deletingPathExtension().lastPathComponent
+        }
+        return copy.url(suffix: suffix)
     }
 
     public func url(suffix: Int) -> URL {
@@ -45,10 +58,10 @@ public struct PlannedFile: Sendable {
 
 public struct PlannedGroup: Sendable {
     public let group: MediaGroup
-    public let files: [PlannedFile]
+    public internal(set) var files: [PlannedFile]
 }
 
-public enum PlanError: Error, Equatable { case noDestination(MediaCategory), destinationOnCard, notConnected(String), protected(String), secondNotConnected(String), secondOverlaps }
+public enum PlanError: Error, Equatable { case noDestination(MediaCategory), destinationOnCard, notConnected(String), protected(String), backupNotConnected(String), backupOverlaps }
 
 public struct PathPlanner: Sendable {
     public var profile: Profile
@@ -59,6 +72,8 @@ public struct PathPlanner: Sendable {
     /// An existing project folder. It is used as it is, without date or camera.
     public var existingFolder: String?
     public var today = Date()
+    /// What the folder of this card is called in backups that look like the card.
+    public var cardName = ""
     private let numbering: Numbering
 
     public init(profile: Profile, project: String, device: DeviceKind, cardID: String, fallbackDeviceName: String, listing: FolderListing = FolderListing()) {
@@ -103,8 +118,9 @@ public struct PathPlanner: Sendable {
     }
 
     /// Folders of the template that stay empty, for every place files are sorted into.
-    /// - Parameter second: the same folders for the second copy.
-    public func emptyFolders(_ plan: [PlannedGroup], second: Bool = false) -> [URL] {
+    /// - Parameter backup: the same folders in a backup. None if it looks like the card.
+    public func emptyFolders(_ plan: [PlannedGroup], in backup: BackupPlace? = nil) -> [URL] {
+        if backup?.layout == .card { return [] }
         var seen = Set<URL>(), result: [URL] = []
         for planned in plan {
             for item in planned.files where item.file.category != .sidecar {
@@ -114,7 +130,7 @@ public struct PathPlanner: Sendable {
                     guard let path = place.folders.path({ $0.id == node.id }), name(node, in: place, date: planned.group.date, camera: planned.group.camera, inside: nil) != nil else { continue }
                     let folder = url(path, place, planned.group, from: root)
                     guard seen.insert(folder).inserted else { continue }
-                    if !second { result.append(folder) } else if let other = profile.second { result.append(PlannedFile.mirror(folder, from: root, to: other)) }
+                    result.append(backup.map { PlannedFile.mirror(folder, from: root, to: $0.url) } ?? folder)
                 }
             }
         }
@@ -141,11 +157,17 @@ public struct PathPlanner: Sendable {
     public func plan(_ contents: CardContents) throws -> [PlannedGroup] {
         var checked = Set<String>(), real: [String: String] = [:]
         let card = contents.root.canonical.path
-        let second = profile.second, other = second.map { $0.canonical.path.lowercased() + "/" }
-        if let second, let other {
-            if let drive = Self.missingVolume(second) { throw PlanError.secondNotConnected(drive) }
-            if Self.isProtected(second) { throw PlanError.protected(second.path) }
-            if other.hasPrefix(card.lowercased() + "/") { throw PlanError.destinationOnCard }
+        let backups = profile.backups.filter { !$0.path.isEmpty }
+        // Otherwise one copy would be taken for the other.
+        var apart: [String] = []
+        func overlaps(_ path: String) -> Bool { apart.contains { $0.hasPrefix(path) || path.hasPrefix($0) } }
+        for b in backups {
+            if let drive = Self.missingVolume(b.url) { throw PlanError.backupNotConnected(drive) }
+            if Self.isProtected(b.url) { throw PlanError.protected(b.path) }
+            let path = b.url.canonical.path.lowercased() + "/"
+            if path.hasPrefix(card.lowercased() + "/") { throw PlanError.destinationOnCard }
+            if overlaps(path) { throw PlanError.backupOverlaps }
+            apart.append(path)
         }
         var result: [PlannedGroup] = []
         var number = 0
@@ -163,9 +185,7 @@ public struct PathPlanner: Sendable {
                 if checked.insert(root.path).inserted {
                     if let drive = Self.missingVolume(root) { throw PlanError.notConnected(drive) }
                     if Self.isProtected(root) { throw PlanError.protected(root.path) }
-                    // Otherwise one copy would be taken for the other.
-                    let first = root.canonical.path.lowercased() + "/"
-                    if let other, first.hasPrefix(other) || other.hasPrefix(first) { throw PlanError.secondOverlaps }
+                    if overlaps(root.canonical.path.lowercased() + "/") { throw PlanError.backupOverlaps }
                 }
                 let place = profile.place(for: guide.category)
                 let route = Self.route(place.folders, category: guide.category, ext: guide.ext, own: file.ext)
@@ -179,8 +199,7 @@ public struct PathPlanner: Sendable {
                 // A link inside the location could lead somewhere else.
                 if checked.insert(folder.path).inserted, Self.isProtected(folder) { throw PlanError.protected(folder.path) }
                 planned.append(PlannedFile(file: file, folder: folder, stem: stem(for: file, group: group, number: number), kind: guide.category,
-                                           route: route.map(\.id), typeFolder: label(route, place, group, root), home: home, root: root, secondRoot: second))
-                if let copy = planned.last?.second, checked.insert(copy.path).inserted, Self.isProtected(copy) { throw PlanError.protected(copy.path) }
+                                           route: route.map(\.id), typeFolder: label(route, place, group, root), home: home, root: root, backups: backups))
             }
             // If renaming would give two parts the same name, this group keeps its original names.
             if Set(planned.map { $0.url(suffix: 0).path.lowercased() }).count < planned.count {
@@ -197,6 +216,38 @@ public struct PathPlanner: Sendable {
                 }
             }
             result.append(PlannedGroup(group: group, files: planned))
+        }
+        let folders = cardFolders(result, backups)
+        for b in backups {
+            for g in result.indices {
+                for f in result[g].files.indices {
+                    result[g].files[f].cardFolders = folders
+                    let copy = result[g].files[f].folder(in: b)
+                    if checked.insert(copy.path).inserted, Self.isProtected(copy) { throw PlanError.protected(copy.path) }
+                }
+            }
+        }
+        return result
+    }
+
+    /// One folder per project and card. A card whose files do not fit to the ones already there gets a new one, so all names stay as they are.
+    private func cardFolders(_ plan: [PlannedGroup], _ backups: [BackupPlace]) -> [UUID: URL] {
+        let all = plan.flatMap(\.files)
+        let project = all.first { $0.home != nil && $0.home != $0.root }?.home?.lastPathComponent ?? Self.format(today, "yyyy-MM-dd")
+        let card = Self.clean(cardName) ?? Self.clean(fallbackDeviceName) ?? "Card"
+        var result: [UUID: URL] = [:]
+        for b in backups where b.layout == .card {
+            let parent = b.url.appendingPathComponent(project, isDirectory: true)
+            func fits(_ folder: URL) -> Bool {
+                guard FileManager.default.fileExists(atPath: folder.path) else { return true }
+                return all.allSatisfy { item in
+                    guard let there = FileStamp(folder.appendingPathComponent(item.file.relativePath)) else { return true }
+                    return there.size == item.file.size && KnownCopies.sameTime(Int(item.file.modified.timeIntervalSince1970), there.modifiedSeconds, exact: false)
+                }
+            }
+            var folder = parent.appendingPathComponent(card, isDirectory: true), n = 2
+            while !fits(folder), n < 1000 { folder = parent.appendingPathComponent("\(card) \(n)", isDirectory: true); n += 1 }
+            result[b.id] = folder
         }
         return result
     }

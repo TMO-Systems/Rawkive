@@ -6,7 +6,7 @@
 
 | | |
 |---|---|
-| `scripts/test.sh` | Runs all tests. `scripts/test.sh --filter SecondCopy` runs some of them. |
+| `scripts/test.sh` | Runs all tests. `scripts/test.sh --filter Backups` runs some of them. |
 | `scripts/build-app.sh` | Creates `dist/Rawkive.app`. Options are at the top of the file. |
 | `scripts/check-private.sh` | Looks for paths, keys and addresses that must not become public. |
 
@@ -35,7 +35,7 @@ hdiutil detach /Volumes/TESTCARD
 hdiutil attach testcard.dmg     # now Rawkive sees a new card
 ```
 
-A second image works as the drive for the second copy. Detach it during an import to see what happens when a drive fails.
+A second image works as the drive for a backup. Detach it during an import to see what happens when a drive fails.
 
 ## How it is built
 
@@ -46,7 +46,7 @@ What happens during an import:
 | Step | File |
 |---|---|
 | 1. Read the card, recognize the device, group files that belong together | `CardScanner.swift`, `FileTypes.swift` |
-| 2. Find out what is already there | `KnownCopies.swift` |
+| 2. Find out what is already there | `KnownCopies.swift`, `Fingerprint.swift` |
 | 3. Decide on a folder and name for every file | `PathPlanner.swift`, `FolderTree.swift`, `NameTemplate.swift`, `Numbering.swift` |
 | 4. Copy, read back, compare | `CopyEngine.swift`, `FileIO.swift` |
 | 5. Delete originals, if wanted | `CardCleaner.swift` |
@@ -58,6 +58,8 @@ What happens during an import:
 
 - A copy is written under a hidden name and gets its real one only after the comparison. A name that is taken is never replaced.
 - Reading back bypasses the memory cache, so the drive itself is checked.
+- The checksum from the first reading of the card counts for every copy. A backup made from the main place is compared with it, too.
+- A checksum from an earlier import only tells that a file was copied. It never allows deleting.
 - `CardCleaner` deletes only with a `VerifiedPair`. That is the proof that original and copies had the same contents. Right before deleting, it checks that nothing has changed since.
 - Every error ends up in the result. An import with errors never deletes anything.
 

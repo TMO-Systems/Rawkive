@@ -37,7 +37,9 @@
 
 **Safe copies**
 - Reads every copy back from the drive and compares it by SHA-256. Existing files are never replaced.
-- Writes a second copy to another drive in the same pass and checks it as well.
+- Any number of backup places, each checked as well. The main place comes first, then you can take the card out.
+- Reads for backups from the card or from the main place, whichever is faster, and goes on with the other one if a drive fails.
+- Remembers the checksums. A card is recognized even if its copies were renamed or are only in the cloud. Rawkive never downloads anything by itself.
 - Deletes originals only if you want it, and only with verified copies on another drive. Off by default.
 - Compares a card with folders of your choice by content, so renamed files are found too.
 
@@ -82,7 +84,7 @@ After that, Rawkive updates itself. macOS may ask again for access to memory car
 Set up your folders under **Templates**. What Rawkive does when you insert a card is up to you: **Settings → When a card is inserted**.
 
 > [!WARNING]
-> Files deleted from a card cannot be brought back, and one copy is not a backup. Set a second drive in the template. Rawkive then deletes only after both copies are verified. The software comes without any warranty.
+> Files deleted from a card cannot be brought back, and one copy is not a backup. Add a backup place on another drive in the template. Rawkive then deletes only after every copy is verified. The software comes without any warranty.
 
 ## Supported devices and files
 
@@ -103,7 +105,7 @@ You can add more extensions in the settings. The full list is in [FileTypes.swif
 It has to show up as a drive in Finder. If it does not, use a card reader.
 
 **My recordings have the same names again after I formatted the card. Are they skipped?**
-No. Name, size, time and samples of the contents all have to match.
+No. Size, time and samples of the contents all have to match. For files that are only in the cloud, the contents cannot be compared. Rawkive says so and never deletes their originals.
 
 **What happens to files Rawkive does not know?**
 They stay on the card and are never deleted. Rawkive tells you how many there are. It says nothing about small files that cameras make for themselves, such as DAT, BIN, LOG or TXT.

@@ -67,8 +67,8 @@ public struct Diagnostics: Sendable {
         if !unknown.isEmpty { out.append("  Unknown files: " + list(unknown)) }
         if !c.ignored.isEmpty { out.append("  Files of the camera, not copied: " + list(c.ignored)) }
         if !c.groups.isEmpty { out.append("  Dates: " + dates(c.groups)) }
-        out.append("  Template: \(p.mode.rawValue), places: \(p.places.count), folders: \(p.folders.flat().count) with \(tokens(p)), rename: \(yes(p.renameEnabled)), skip known: \(p.skipKnown ? (p.skipAnywhere ? "anywhere" : "location") : "no"), compare: \(yes(p.verifyCopies)), delete: \(yes(p.deleteAfterCopy)), eject: \(yes(p.ejectAfterCopy))")
-        for (name, path) in [("Target", p.basePath), ("Second copy", p.secondPath)] {
+        out.append("  Template: \(p.mode.rawValue), places: \(p.places.count), folders: \(p.folders.flat().count) with \(tokens(p)), rename: \(yes(p.renameEnabled)), skip known: \(p.skipKnown ? (p.skipAnywhere ? "anywhere" : "location") : "no"), compare: \(yes(p.verifyCopies)), backups: \(p.backups.count)\(p.backups.isEmpty ? "" : ", order: " + p.backupOrder.rawValue), delete: \(yes(p.deleteAfterCopy)), eject: \(yes(p.ejectAfterCopy))")
+        for (name, path) in [("Target", p.basePath)] + p.backups.enumerated().map({ ("Backup \($0.offset + 1), like the \($0.element.layout.rawValue)", $0.element.path) }) {
             if !path.isEmpty { out.append("  \(name): \(Drive(URL(fileURLWithPath: path))?.text ?? "not connected")") }
             else if name == "Target" { out.append("  Target: none") }
         }
@@ -101,8 +101,8 @@ public struct Diagnostics: Sendable {
         switch error {
         case PlanError.noDestination: "no folder chosen"
         case PlanError.notConnected: "drive not connected"
-        case PlanError.secondNotConnected: "second drive not connected"
-        case PlanError.secondOverlaps: "second copy inside the first location"
+        case PlanError.backupNotConnected: "backup drive not connected"
+        case PlanError.backupOverlaps: "backup inside another location"
         case PlanError.protected: "folder of the system"
         case PlanError.destinationOnCard: "location is on the card"
         case is NotEnoughSpace: "not enough space"
@@ -137,7 +137,8 @@ public struct Diagnostics: Sendable {
 
     /// Texts from macOS can contain file names. Only known ones are passed on.
     static func reason(_ text: String) -> String {
-        if text.hasPrefix(FileFailure.second) { return FileFailure.second + reason(String(text.dropFirst(FileFailure.second.count))) }
+        // Before 0.21 there was one second copy.
+        for prefix in [FileFailure.backup, FileFailure.reading, "second copy: "] where text.hasPrefix(prefix) { return prefix + reason(String(text.dropFirst(prefix.count))) }
         if ["could not be read", "nicht lesbar"].contains(text) { return "could not be read" }
         return known.contains(text) ? text : "other"
     }

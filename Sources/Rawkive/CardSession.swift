@@ -81,10 +81,20 @@ final class CardSession: Identifiable {
     private(set) var homes: [URL] = []
     /// Files this template skips because they are already there, with their copies.
     private(set) var skipped: [String: String] = [:]
-    /// Files whose first copy is there and that only lack the second one.
-    private(set) var onlySecond = 0
-    /// The project folders of the second copy.
-    private(set) var secondHomes: [URL] = []
+    /// Files that are in the main place and only lack a backup.
+    private(set) var onlyBackups = 0
+    /// Skipped files that are only in the cloud, so nobody can compare them without a download.
+    private(set) var inCloud = 0
+    /// Backups that this import leaves out, because their drive is missing.
+    private(set) var leftOut: Set<UUID> = [] { didSet { if leftOut != oldValue { check() } } }
+    /// The backups of the running or finished import and their project folders.
+    private(set) var backupHomes: [(place: BackupPlace, folders: [URL])] = []
+    /// Backups that the running or finished import left out.
+    private(set) var missedBackups: [BackupPlace] = []
+    /// Originals go at the end of the running import, so the card has to stay.
+    private(set) var removes = false
+    private(set) var releasing = false
+    @ObservationIgnored private var use = CardUse()
     /// How many files go into each folder of each place. The place itself stands for its main folder.
     private(set) var overview: [UUID: [UUID: [MediaCategory: Int]]] = [:]
     /// True while the location is searched for files of this card.
@@ -100,7 +110,12 @@ final class CardSession: Identifiable {
 
     var isBusy: Bool { [.copying, .deleting, .comparing].contains(phase) }
     /// Everything was copied earlier and nothing is to be deleted.
-    var nothingToDo: Bool { !checking && newFiles == 0 && contents?.files.contains(where: job.includes) == true && job.skipKnown && !(job.deleteAfterCopy && !volume.readOnly) }
+    var nothingToDo: Bool { !checking && newFiles == 0 && contents?.files.contains(where: job.includes) == true && job.skipKnown && !deletes }
+    /// Originals only go if every backup of the template is there.
+    var deletes: Bool { job.deleteAfterCopy && !volume.readOnly && !leavesOut }
+    var leavesOut: Bool { job.backups.contains { leftOut.contains($0.id) } }
+    /// The template without the backups that this import leaves out.
+    var active: Profile { var p = job; p.backups.removeAll { $0.path.isEmpty || leftOut.contains($0.id) }; return p }
     var isChanged: Bool { model.profiles.first { $0.id == job.id } != job }
 
     init(volume: Volume, model: AppModel) {
@@ -148,6 +163,8 @@ final class CardSession: Identifiable {
     func driveChanged(_ url: URL) {
         guard phase == .ready, result == nil else { return }
         found = found.filter { $0.key != url.path && !$0.key.hasPrefix(url.path + "/") }
+        // It is there after all.
+        leftOut = leftOut.filter { id in job.backups.contains { $0.id == id && PathPlanner.missingVolume($0.url) != nil } }
         check()
     }
 
@@ -157,13 +174,14 @@ final class CardSession: Identifiable {
         guard let contents else { return }
         if counts { checking = true }
         listing = FolderListing()
-        let job = job, planner = planner(), id = volume.id, ledger = model.known, before = found, samples = samples, stop = CancelToken()
+        let job = active, planner = planner(), id = volume.id, ledger = model.known, model = model, before = found, samples = samples, stop = CancelToken()
         checkTask = Task { [weak self] in
             if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
             if Task.isCancelled { return }
+            let book = await model.fingerprints()
             let outcome = await withTaskCancellationHandler {
-                await Task.detached { () -> (found: [String: [String: [String]]], skipped: [String: String], overview: [UUID: [UUID: [MediaCategory: Int]]], space: [DriveSpace], onlySecond: Int)? in
-                    guard let known = try? Self.known(contents, job, id, ledger, before, samples, stop) else { return nil }
+                await Task.detached { () -> (found: [String: [String: [String]]], skipped: [String: String], overview: [UUID: [UUID: [MediaCategory: Int]]], space: [DriveSpace], onlyBackups: Int, inCloud: Int)? in
+                    guard let known = try? Self.known(contents, job, id, ledger, before, samples, book, stop) else { return nil }
                     let skipped = known.skipped
                     // With nothing new, show what importing anyway would do.
                     let all = contents.files.filter(job.includes).allSatisfy { skipped[$0.id] != nil }
@@ -173,11 +191,11 @@ final class CardSession: Identifiable {
                         let place = job.place(for: f.kind).id
                         overview[place, default: [:]][f.route.last ?? place, default: [:]][f.file.category, default: 0] += 1
                     }
-                    return (known.found, skipped, overview, (try? CopyEngine().space(plan, known: known.first, knownSecond: known.second)) ?? [], known.first.count - skipped.count)
+                    return (known.found, skipped, overview, (try? CopyEngine().space(plan, known: known.first, backups: known.backups)) ?? [], known.first.count - skipped.count, known.inCloud)
                 }.value
             } onCancel: { stop.cancel() }
             guard let self, !Task.isCancelled, let outcome else { return }
-            self.found = outcome.found; self.skipped = outcome.skipped; self.overview = outcome.overview; self.space = outcome.space; self.onlySecond = outcome.onlySecond
+            self.found = outcome.found; self.skipped = outcome.skipped; self.overview = outcome.overview; self.space = outcome.space; self.onlyBackups = outcome.onlyBackups; self.inCloud = outcome.inCloud
             let new = contents.files.filter { job.includes($0) && outcome.skipped[$0.id] == nil }
             self.newFiles = new.count; self.newBytes = new.reduce(0) { $0 + $1.size }
             self.checking = false
@@ -187,20 +205,21 @@ final class CardSession: Identifiable {
     private struct Known: Sendable {
         var found: [String: [String: [String]]] = [:]
         /// Copies by `MediaFile.id`.
-        var first: [String: String] = [:], second: [String: String] = [:]
+        var first: [String: String] = [:], backups: [[String: String]] = []
         /// Files that are in every place this template wants them in.
         var skipped: [String: String] = [:]
+        var inCloud = 0
     }
 
-    private nonisolated static func known(_ contents: CardContents, _ job: Profile, _ id: String, _ ledger: [String: [String]], _ before: [String: [String: [String]]], _ samples: SampleCache, _ stop: CancelToken) throws -> Known {
+    private nonisolated static func known(_ contents: CardContents, _ job: Profile, _ id: String, _ ledger: [String: [String]], _ before: [String: [String: [String]]], _ samples: SampleCache, _ book: FingerprintBook, _ stop: CancelToken) throws -> Known {
         var found = before
         if job.skipKnown {
-            for root in KnownCopies.roots(contents, job, cardID: id) where found[root.path] == nil && PathPlanner.missingVolume(root) == nil { found[root.path] = try KnownCopies.search(root, for: contents.files, card: contents.root, cancel: stop) }
+            for root in KnownCopies.roots(contents, job, cardID: id) where found[root.path] == nil && PathPlanner.missingVolume(root) == nil { found[root.path] = try KnownCopies.search(root, for: contents.files, card: contents.root, book: book, cancel: stop) }
         }
         let first = try KnownCopies.skipped(contents, job, cardID: id, ledger: ledger, found: found, samples: samples, cancel: stop)
-        guard job.second != nil else { return Known(found: found, first: first, second: [:], skipped: first) }
-        let second = try KnownCopies.skipped(contents, job, cardID: id, second: true, ledger: ledger, found: found, samples: samples, cancel: stop)
-        return Known(found: found, first: first, second: second, skipped: first.filter { second[$0.key] != nil })
+        let backups = try job.backups.map { try KnownCopies.skipped(contents, job, cardID: id, in: $0, ledger: ledger, found: found, samples: samples, cancel: stop) }
+        let skipped = first.filter { f in backups.allSatisfy { $0[f.key] != nil } }
+        return Known(found: found, first: first, backups: backups, skipped: skipped, inCloud: KnownCopies.inCloud(skipped.keys, [first] + backups))
     }
 
     /// Waits until the numbers are right.
@@ -224,9 +243,9 @@ final class CardSession: Identifiable {
     // MARK: Destination
 
     private func planner() -> PathPlanner {
-        var p = PathPlanner(profile: job, project: project, device: contents?.device ?? .unknown, cardID: volume.id,
+        var p = PathPlanner(profile: active, project: project, device: contents?.device ?? .unknown, cardID: volume.id,
                             fallbackDeviceName: contents?.model ?? (contents?.device ?? .unknown).title, listing: listing)
-        p.existingFolder = existingProject
+        p.existingFolder = existingProject; p.cardName = volume.name
         return p
     }
 
@@ -288,8 +307,8 @@ final class CardSession: Identifiable {
         switch error {
         case PlanError.noDestination(let c): L("No folder chosen for \(c.title).", "Für \(c.title) ist kein Zielordner gewählt.")
         case PlanError.notConnected(let drive): L("The drive “\(drive)” is not connected.", "Das Laufwerk „\(drive)“ ist nicht verbunden.")
-        case PlanError.secondNotConnected(let drive): L("The drive “\(drive)” for the second copy is not connected.", "Das Laufwerk „\(drive)“ für die zweite Kopie ist nicht verbunden.")
-        case PlanError.secondOverlaps: L("The second copy needs a folder of its own, outside the location of the first one.", "Die zweite Kopie braucht einen eigenen Ordner außerhalb des ersten Speicherorts.")
+        case PlanError.backupNotConnected(let drive): L("The drive “\(drive)” for a backup is not connected.", "Das Laufwerk „\(drive)“ für ein Backup ist nicht verbunden.")
+        case PlanError.backupOverlaps: L("Every backup needs a folder of its own, outside the main place and the other backups.", "Jedes Backup braucht einen eigenen Ordner, außerhalb des Hauptorts und der anderen Backups.")
         case PlanError.protected: L("This folder belongs to the system or to an app. Please choose another one.", "Dieser Ordner gehört zum System oder zu einer App. Bitte wähle einen anderen.")
         case PlanError.destinationOnCard: L("The destination is on the card itself.", "Das Ziel liegt auf der Karte selbst.")
         case let e as NotEnoughSpace: L("Not enough space: \(bytes(e.needed)) needed, \(bytes(e.available)) free.", "Zu wenig Speicherplatz: \(bytes(e.needed)) nötig, \(bytes(e.available)) frei.")
@@ -303,8 +322,27 @@ final class CardSession: Identifiable {
     /// The main folders of this template.
     var mainFolders: [String] { Set(usedPlaces.map { $0.path.isEmpty ? job.basePath : $0.path }).filter { !$0.isEmpty }.sorted() }
 
-    /// The drive of the second copy, if it is not connected.
-    var missingSecond: String? { job.second.flatMap { PathPlanner.missingVolume($0) } }
+    /// Backups whose drive is not connected and that are still wanted.
+    var missingBackups: [BackupPlace] { active.backups.filter { PathPlanner.missingVolume($0.url) != nil } }
+    /// For the day a drive was left at home. The template stays as it is, and the originals stay on the card.
+    func leaveOut(_ b: BackupPlace) { leftOut.insert(b.id) }
+
+    /// The main place is a cloud folder. Rawkive checks the copy on this Mac and not the upload.
+    var mainInCloud: Bool { mainFolders.contains { KnownCopies.isCloud(URL(fileURLWithPath: $0)) } }
+
+    /// The rest of the backups can be made without the card.
+    var cardFree: Bool { phase == .copying && progress.cardFree && mounted && !removes }
+
+    /// Takes the card out while the backups go on from a checked copy.
+    func releaseCard() async {
+        guard cardFree, !releasing else { return }
+        releasing = true
+        defer { releasing = false }
+        let use = use
+        use.release()
+        while !use.isFree { try? await Task.sleep(for: .milliseconds(50)) }
+        await eject()
+    }
 
     /// Bytes per second of this import. Nil until there is enough to go by.
     var speed: Int64? {
@@ -332,8 +370,10 @@ final class CardSession: Identifiable {
     /// Back to the start of this card, or on to the next one.
     func finish() {
         // What is missing belongs to the same project.
-        if result?.isComplete == false, hasProject, let title { existingProject = title }
+        let r = result
+        if r?.isComplete == false, hasProject, let title { existingProject = title }
         result = nil; deletion = nil; message = nil; editorNote = nil; asksForPlugIn = false; title = nil
+        if r?.isComplete == true { leftOut = [] }
         if !mounted { model.dismiss(self) }
     }
 
@@ -361,34 +401,37 @@ final class CardSession: Identifiable {
     /// - Parameter again: also copies what is already there.
     func copy(again: Bool = false) async {
         guard phase == .ready, let contents else { return }
-        askingForName = false; phase = .copying; message = nil; lastError = nil; editorNote = nil; asksForPlugIn = false; result = nil; deletion = nil; comparison = nil; progress = WorkProgress(); paused = false; clock = WorkClock(); emptyFolders = []; labels = [:]; homes = []; secondHomes = []; title = nil; listing = FolderListing()
+        askingForName = false; phase = .copying; message = nil; lastError = nil; editorNote = nil; asksForPlugIn = false; result = nil; deletion = nil; comparison = nil; progress = WorkProgress(); paused = false; clock = WorkClock(); emptyFolders = []; labels = [:]; homes = []; backupHomes = []; missedBackups = job.backups.filter { leftOut.contains($0.id) }; title = nil; listing = FolderListing()
         let token = CancelToken(); cancel = token
-        let job = job, planner = planner(), report = reporter()
+        let job = active, planner = planner(), report = reporter(), use = CardUse()
+        self.use = use
         let ledger = model.known, before = found, samples = samples, id = volume.id, folder = needsName || !hasProject ? nil : projectTitle
-        let remove = job.deleteAfterCopy && !volume.readOnly
+        let remove = deletes
+        removes = remove
         let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Copying a card")
         defer { ProcessInfo.processInfo.endActivity(activity) }
 
         // Nothing is deleted without a comparison.
         let verify = job.verifyCopies || remove
 
+        let book = await model.fingerprints()
         let outcome = await Task.detached { () -> Result<(CopyResult, [PlannedGroup], [String]), Error> in
             Result {
-                let known = again ? Known() : try Self.known(contents, job, id, ledger, before, samples, token)
+                let known = again ? Known() : try Self.known(contents, job, id, ledger, before, samples, book, token)
                 let plan = try planner.plan(contents)
-                try CopyEngine().checkSpace(plan, known: known.first, knownSecond: known.second)
+                try CopyEngine().checkSpace(plan, known: known.first, backups: known.backups)
                 let empty = planner.emptyFolders(plan)
                 try CopyEngine().create(empty)
-                // A second drive that cannot be written to is reported with its files and does not stop the first copy.
-                try? CopyEngine().create(planner.emptyFolders(plan, second: true))
+                // A backup that cannot be written to is reported with its files and does not stop the others.
+                for b in job.backups { try? CopyEngine().create(planner.emptyFolders(plan, in: b)) }
                 let planned = plan.flatMap(\.files)
                 let first = planned.first { $0.file.category != .sidecar }?.home
                 let names = empty.map { f in planned.compactMap(\.home).first { f.path.hasPrefix($0.path + "/") }.map { f.path.dropFirst($0.path.count + 1).replacingOccurrences(of: "/", with: " › ") } ?? f.lastPathComponent }
                 let labels = Dictionary(planned.map { ($0.folder.path, $0.typeFolder ?? $0.kind.kindTitle) }, uniquingKeysWith: { a, b in a == b ? a : a + ", " + b })
                 let homes = Set(planned.compactMap(\.home)).sorted { $0.path < $1.path }
-                let second = Set(planned.compactMap(\.secondHome)).sorted { $0.path < $1.path }
-                Task { @MainActor [weak self] in self?.secondHomes = second; self?.emptyFolders = names; self?.labels = labels; self?.homes = homes; self?.title = first?.lastPathComponent }
-                return (CopyEngine().run(plan, known: known.first, knownSecond: known.second, verifyKnown: remove, verify: verify, cancel: token, progress: report), plan, names)
+                let backups = job.backups.map { b in (place: b, folders: Set(planned.map { $0.home(in: b) }).sorted { $0.path < $1.path }) }
+                Task { @MainActor [weak self] in self?.backupHomes = backups; self?.emptyFolders = names; self?.labels = labels; self?.homes = homes; self?.title = first?.lastPathComponent }
+                return (CopyEngine().run(plan, known: known.first, backups: known.backups, order: job.backupOrder, verifyKnown: remove, verify: verify, card: use, cancel: token, progress: report), plan, names)
             }
         }.value
 
@@ -402,6 +445,7 @@ final class CardSession: Identifiable {
             copied.unreadable = contents.unreadable
             result = copied
             model.remember(copied.copies)
+            await model.remember(copied.fingerprints)
             if copied.isComplete { model.startOver(project: folder == nil ? nil : title ?? folder, text: project, template: chosen ? job.id : nil) }
             // Deleting needs a run without any problem.
             if remove, copied.isComplete {
@@ -412,7 +456,7 @@ final class CardSession: Identifiable {
                                    alreadyThere: copied.alreadyThere, deleted: deletion?.deleted ?? 0, bytes: copied.copiedBytes,
                                    folders: copied.folders.sorted(), failures: copied.problems + (deletion?.kept ?? []), cancelled: copied.cancelled, seconds: clock.elapsed))
             let ejecting = job.ejectAfterCopy && copied.isComplete
-            if !ejecting { await scan(first: false) } else { phase = .ready; await eject() }
+            if !mounted { phase = .ready } else if !ejecting { await scan(first: false) } else { phase = .ready; await eject() }
             model.notify(title: volume.name, text: copied.isComplete
                 ? (verify ? L("Copied and verified: \(files(copied.copied)).", "Kopiert und geprüft: \(files(copied.copied)).") : L("Copied: \(files(copied.copied)).", "Kopiert: \(files(copied.copied))."))
                 : L("Copying did not finish completely.", "Nicht alles konnte kopiert werden."))
@@ -427,15 +471,19 @@ final class CardSession: Identifiable {
         deletion = await Task.detached { CardCleaner.delete(pairs, cardRoot: root) }.value
     }
 
-    /// - Parameter second: the folder of the second copy. Every file then has to be in both.
-    func compare(with folders: [String], second: URL? = nil) async {
+    /// - Parameter backups: every file then has to be in each of them as well.
+    func compare(with folders: [String], backups: [URL] = []) async {
         guard phase == .ready, let contents else { return }
-        comparedFolders = folders + (second.map { [$0.path] } ?? []); phase = .comparing; message = nil; comparison = nil; result = nil; deletion = nil; title = nil; progress = WorkProgress()
+        comparedFolders = folders + backups.map(\.path); phase = .comparing; message = nil; comparison = nil; result = nil; deletion = nil; title = nil; progress = WorkProgress()
         let token = CancelToken(); cancel = token
         let report = reporter(), urls = folders.map { URL(fileURLWithPath: $0) }
-        let outcome = await Task.detached { Result { try CardCleaner.compare(contents, with: urls, second: second, cancel: token, progress: report) } }.value
+        let book = await model.fingerprints()
+        let outcome = await Task.detached { Result { try CardCleaner.compare(contents, with: urls, backups: backups, book: book, cancel: token, progress: report) } }.value
         switch outcome {
-        case .success(let r): comparison = r
+        case .success(let r):
+            comparison = r
+            // The checksums are known now, so the next time the copies do not have to be on this Mac.
+            await model.remember(r.groups.flatMap(\.found).map(\.fingerprint))
         case .failure(let error): if !(error is CancellationError) { message = explain(error) }
         }
         phase = .ready
@@ -475,7 +523,7 @@ final class CardSession: Identifiable {
 
     func resultTitle(_ r: CopyResult) -> String {
         if r.isComplete { return leftBehind > 0 ? L("Selection imported.", "Auswahl importiert.") : L("All in your project.", "Alles im Projekt.") }
-        return r.cancelled ? L("Import stopped.", "Import abgebrochen.") : r.onlySecondFailed ? L("Second copy incomplete.", "Zweite Kopie unvollständig.") : L("Not everything was copied.", "Nicht alles kopiert.")
+        return r.cancelled ? L("Import stopped.", "Import abgebrochen.") : r.onlyBackupsFailed ? L("Backup incomplete.", "Backup unvollständig.") : L("Not everything was copied.", "Nicht alles kopiert.")
     }
 
     /// The name of the card, with more detail if another one has the same name.
@@ -487,7 +535,7 @@ final class CardSession: Identifiable {
 
     /// True only if every single file on the card has a copy compared in this run.
     var everythingVerified: Bool {
-        guard let result, result.isComplete, let contents else { return false }
+        guard let result, result.isComplete, missedBackups.isEmpty, let contents else { return false }
         return deletion == nil && contents.unknownFiles.isEmpty && contents.unreadable.isEmpty && !contents.files.isEmpty
             && Set(result.verified.map(\.source.id)).isSuperset(of: contents.files.map(\.id))
     }
@@ -562,16 +610,55 @@ struct LeftBehindNote: View {
 func shortPath(_ path: String) -> String { (path as NSString).abbreviatingWithTildeInPath }
 
 extension CardSession {
-    /// Where the second copy is, or how much of it is missing. Nil if none was wanted.
-    func secondState(_ r: CopyResult) -> String? {
-        guard job.second != nil else { return nil }
-        if r.secondFailures > 0 { return L("missing for \(files(r.secondFailures))", r.secondFailures == 1 ? "fehlt bei 1 Datei" : "fehlt bei \(r.secondFailures) Dateien") }
-        return secondHomes.map { shortPath($0.path) }.joined(separator: ", ")
+    /// Every backup, and where it is or how much of it is missing.
+    func backupStates(_ r: CopyResult) -> [(id: UUID, name: String, state: String)] {
+        backupHomes.map { b in
+            let n = r.backupFailures(b.place.path)
+            let state = n > 0 ? L("missing for \(files(n))", n == 1 ? "fehlt bei 1 Datei" : "fehlt bei \(n) Dateien")
+                : r.cancelled || r.mainFailures > 0 ? L("not complete", "unvollständig") : b.folders.map { shortPath($0.path) }.joined(separator: ", ")
+            return (b.place.id, L("Backup ", "Backup ") + driveName(b.place.path), state)
+        } + missedBackups.map { ($0.id, L("Backup ", "Backup ") + driveName($0.path), L("missing, not connected", "fehlt, nicht angeschlossen")) }
+    }
+
+    /// The place that is filled now. Nil if there is only one or all are filled at once.
+    var roundTitle: String? {
+        guard let p = progress.place else { return nil }
+        let name = p == 0 ? L("main place", "Hauptort") : "Backup " + (backupHomes.indices.contains(p - 1) ? driveName(backupHomes[p - 1].place.path) : "\(p)")
+        return L("\(p + 1) of \(progress.rounds): \(name)", "\(p + 1) von \(progress.rounds): \(name)")
+    }
+
+    /// What is already safe while the backups are still running.
+    var safeNote: String? {
+        guard phase == .copying, let p = progress.place, p > 0 else { return nil }
+        let first = L("The main place is finished.", "Der Hauptort ist fertig.")
+        if removes { return first + " " + L("The card has to stay until all backups are checked.", "Die Karte muss stecken bleiben, bis alle Backups geprüft sind.") }
+        if !mounted { return first + " " + L("The backups are made without the card.", "Die Backups entstehen jetzt ohne die Karte.") }
+        return progress.cardFree ? first + " " + L("You can take the card out now.", "Du kannst die Karte jetzt herausnehmen.") : first
+    }
+
+    /// Which source failed on the way. The rest came from another one.
+    func sourceNote(_ r: CopyResult) -> String? {
+        guard !r.lostOrigins.isEmpty, !r.backupOrigins.isDisjoint(with: Set([Origin.card] + (0...backupHomes.count).map(Origin.place)).subtracting(r.lostOrigins)) else { return nil }
+        return r.lostOrigins.contains(.card) ? L("The card could no longer be read. The rest of the backups was made from a checked copy.", "Die Karte war nicht mehr lesbar. Der Rest der Backups kam von einer geprüften Kopie.")
+            : L("The copy in the main place could no longer be read. The rest of the backups was made from the card.", "Die Kopie am Hauptort war nicht mehr lesbar. Der Rest der Backups kam von der Karte.")
     }
 }
 
+/// How a place is called in short: by its drive, or by its folder on this Mac.
+func driveName(_ path: String) -> String {
+    let parts = URL(fileURLWithPath: path).standardizedFileURL.pathComponents
+    return parts.count > 2 && parts[1] == "Volumes" ? parts[2] : parts.last ?? path
+}
+
+/// Originals whose copies are only in the cloud never go, and nobody should have to guess why.
+func cloudKeeps(_ n: Int) -> String {
+    L("\(files(n)) \(n == 1 ? "is" : "are") only in the cloud. \(n == 1 ? "The original stays" : "The originals stay") on the card, because Rawkive cannot check the copies without a download. To delete them, download the copies first.",
+      n == 1 ? "1 Datei liegt nur in der Cloud. Ihr Original bleibt auf der Karte, weil Rawkive die Kopie ohne Herunterladen nicht prüfen kann. Zum Löschen lade sie vorher herunter."
+      : "\(n) Dateien liegen nur in der Cloud. Ihre Originale bleiben auf der Karte, weil Rawkive die Kopien ohne Herunterladen nicht prüfen kann. Zum Löschen lade sie vorher herunter.")
+}
+
 extension CopyResult {
-    var onlySecondFailed: Bool { !cancelled && unreadable.isEmpty && !failures.isEmpty && failures.count == secondFailures }
+    var onlyBackupsFailed: Bool { !cancelled && unreadable.isEmpty && !failures.isEmpty && mainFailures == 0 }
     /// Everything the user has to look at.
     var problems: [FileFailure] { failures + unreadable.map { FileFailure(path: $0, reason: L("could not be read", "nicht lesbar")) } }
 }

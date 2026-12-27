@@ -37,7 +37,9 @@
 
 **Sichere Kopien**
 - Liest jede Kopie vom Laufwerk zurück und vergleicht sie per SHA-256. Vorhandene Dateien werden nie ersetzt.
-- Schreibt im selben Durchgang eine zweite Kopie auf ein anderes Laufwerk und prüft auch die.
+- Beliebig viele Backup-Orte, jeder wird genauso geprüft. Erst kommt der Hauptort, danach kannst du die Karte herausnehmen.
+- Liest für Backups von der Karte oder vom Hauptort, je nachdem, was schneller ist. Fällt ein Laufwerk aus, geht es mit dem anderen weiter.
+- Merkt sich die Prüfsummen. So wird eine Karte auch erkannt, wenn die Kopien umbenannt wurden oder nur in der Cloud liegen. Rawkive lädt nie von selbst etwas herunter.
 - Löscht Originale nur, wenn du es willst, und nur mit geprüften Kopien auf einem anderen Laufwerk. Ab Werk aus.
 - Vergleicht eine Karte mit beliebigen Ordnern anhand des Inhalts und findet auch umbenannte Dateien.
 
@@ -82,7 +84,7 @@ Danach aktualisiert sich Rawkive selbst. Nach einem Update kann macOS erneut nac
 Deine Ordner richtest du unter **Vorlagen** ein. Was beim Einstecken passiert, bestimmst du unter **Einstellungen → Wenn eine Karte eingesteckt wird**.
 
 > [!WARNING]
-> Gelöschte Dateien auf einer Karte lassen sich nicht zurückholen, und eine einzige Kopie ist kein Backup. Trage in der Vorlage ein zweites Laufwerk ein. Rawkive löscht dann erst, wenn beide Kopien geprüft sind. Die Software kommt ohne Gewährleistung.
+> Gelöschte Dateien auf einer Karte lassen sich nicht zurückholen, und eine einzige Kopie ist kein Backup. Trage in der Vorlage einen Backup-Ort auf einem anderen Laufwerk ein. Rawkive löscht dann erst, wenn alle Kopien geprüft sind. Die Software kommt ohne Gewährleistung.
 
 ## Geräte und Dateien
 
@@ -103,7 +105,7 @@ Weitere Endungen ergänzt du in den Einstellungen. Die ganze Liste steht in [Fil
 Sie muss im Finder als Laufwerk erscheinen. Tut sie das nicht, nimm einen Kartenleser.
 
 **Nach dem Formatieren heißen meine Aufnahmen wieder gleich. Werden sie übersprungen?**
-Nein. Name, Größe, Zeit und Stichproben vom Inhalt müssen übereinstimmen.
+Nein. Größe, Zeit und Stichproben vom Inhalt müssen übereinstimmen. Liegt eine Datei nur in der Cloud, lässt sich ihr Inhalt nicht vergleichen. Rawkive sagt das dazu und löscht ihr Original nie.
 
 **Was passiert mit Dateien, die Rawkive nicht kennt?**
 Sie bleiben auf der Karte und werden nie gelöscht. Rawkive zeigt dir, wie viele es sind. Kleine Dateien, die Kameras für sich selbst anlegen, etwa DAT, BIN, LOG oder TXT, erwähnt es nicht.

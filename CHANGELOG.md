@@ -8,9 +8,11 @@ First public version. Please start with a card whose recordings you have already
 
 - Detects cards from cameras, drones, 360° cameras, action cams, cinema cameras and audio recorders, and loads the matching template
 - Copies into a new or existing project, checks every copy by SHA-256 and never replaces a file
-- Second copy to another drive in the same pass
+- Any number of backup places, with the folders of the project or of the card. The main place comes first, or all are filled at the same time
+- Backups are read from the faster source and go on with the other one if the card or a drive fails
+- Remembers checksums, so a card is recognized even if its copies were renamed or are only in the cloud
 - Folders as a tree with placeholders, own places per file type, device or card, renaming
-- Skips what is already there, by name, size, time and samples of the contents
+- Skips what is already there, by size, time and samples of the contents
 - Optionally deletes originals, but only with verified copies
 - Several cards one after the other
 - Opens the finished project in DaVinci Resolve or Lightroom Classic, with photos and videos in the same order as your folders

@@ -36,6 +36,9 @@ final class AppModel {
     /// Every copy ever made, by `MediaFile.ledgerKey`. The newest one is last.
     private(set) var known: [String: [String]]
     var storeError: String?
+    /// Checksums of everything that was ever copied and checked. Reading them takes a moment.
+    @ObservationIgnored private var book: FingerprintBook?
+    @ObservationIgnored private lazy var loading = Task.detached { [store] in FingerprintBook(FingerprintFile(folder: store.folder).load()) }
 
     @ObservationIgnored let store: Store
     let sync: ConfigSync
@@ -52,6 +55,8 @@ final class AppModel {
         history = store.load([HistoryEntry].self, "history") ?? []
         // Older versions cannot read templates for recorders.
         store.keepCopy("profiles", as: "profiles-before-0.17", ifContains: "\"name\"")
+        // Before 0.21 there was one second copy instead of backups.
+        store.keepCopy("profiles", as: "profiles-before-0.21", ifContains: "\"secondPath\"")
         // Before 0.14 only the newest copy was remembered.
         known = store.load([String: [String]].self, "copies") ?? (store.load([String: String].self, "copied") ?? [:]).mapValues { [$0] }
         let saved = store.load([Profile].self, "profiles") ?? []
@@ -250,6 +255,19 @@ final class AppModel {
         guard !copies.isEmpty else { return }
         for (key, paths) in copies { known[key] = (known[key] ?? []).filter { !paths.contains($0) } + paths }
         save(known, "copies")
+    }
+
+    func fingerprints() async -> FingerprintBook {
+        let old = await loading.value
+        if book == nil { book = old }
+        return book ?? old
+    }
+
+    func remember(_ list: [Fingerprint]) async {
+        let new = await fingerprints().unknown(list)
+        guard !new.isEmpty else { return }
+        book?.add(new)
+        do { try FingerprintFile(folder: store.folder).add(new) } catch { storeError = error.localizedDescription }
     }
 
     func log(_ entry: HistoryEntry) {

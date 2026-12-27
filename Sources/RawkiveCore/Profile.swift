@@ -65,6 +65,29 @@ public struct Place: Codable, Hashable, Identifiable, Sendable {
     public var project: FolderNode? { folders.path { $0.contains(.project) }?.last }
 }
 
+/// Another place that gets every file.
+public struct BackupPlace: Codable, Hashable, Identifiable, Sendable {
+    public enum Layout: String, Codable, CaseIterable, Sendable, Identifiable {
+        /// The same folders and names as the project.
+        case project
+        /// Folders and names as on the card, in a folder for the project and the card.
+        case card
+        public var id: String { rawValue }
+    }
+    public var id = UUID()
+    public var path: String
+    public var layout = Layout.project
+    public var url: URL { URL(fileURLWithPath: path, isDirectory: true) }
+    public init(id: UUID = UUID(), path: String, layout: Layout = .project) { self.id = id; self.path = path; self.layout = layout }
+}
+
+public enum BackupOrder: String, Codable, CaseIterable, Sendable, Identifiable {
+    /// The main place is complete and checked before the first backup starts.
+    case mainFirst
+    case together
+    public var id: String { rawValue }
+}
+
 /// "DJI videos go to X." Nil means any. The first matching rule applies.
 public struct DestinationRule: Codable, Hashable, Identifiable, Sendable {
     public var id = UUID()
@@ -83,8 +106,9 @@ public struct Profile: Codable, Hashable, Identifiable, Sendable {
     public var autoDevices: Set<DeviceKind> = []
     public var mode: DestinationMode = .single
     public var basePath = ""
-    /// Every file is also written here, in the same subfolders. Empty means no second copy.
-    public var secondPath = ""
+    /// Every file is also written to each of these.
+    public var backups: [BackupPlace] = []
+    public var backupOrder = BackupOrder.mainFirst
     public var categoryPaths: [String: String] = [:]
     public var rules: [DestinationRule] = []
     public var cardPaths: [String: String] = [:]
@@ -117,8 +141,10 @@ public struct Profile: Codable, Hashable, Identifiable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, name, autoDevices, mode, basePath, categoryPaths, rules, cardPaths, folders
         case categories, excludedExtensions, skipKnown, skipAnywhere, renameEnabled, renamePattern, deleteAfterCopy, ejectAfterCopy
-        case places, verifyCopies, startImmediately, skipPreviews, secondPath, openIn
+        case places, verifyCopies, startImmediately, skipPreviews, backups, backupOrder, openIn
     }
+    /// Up to 0.20 there was one second copy.
+    private enum OldKeys: String, CodingKey { case secondPath }
 
     /// Missing fields keep their defaults, so profiles from older versions stay readable.
     public init(from decoder: Decoder) throws {
@@ -135,7 +161,12 @@ public struct Profile: Codable, Hashable, Identifiable, Sendable {
         deleteAfterCopy = try get(.deleteAfterCopy, deleteAfterCopy); ejectAfterCopy = try get(.ejectAfterCopy, ejectAfterCopy)
         places = try get(.places, places); skipAnywhere = try get(.skipAnywhere, skipAnywhere)
         verifyCopies = try get(.verifyCopies, verifyCopies); startImmediately = try get(.startImmediately, startImmediately)
-        skipPreviews = try get(.skipPreviews, skipPreviews); secondPath = try get(.secondPath, secondPath)
+        skipPreviews = try get(.skipPreviews, skipPreviews); backupOrder = try get(.backupOrder, backupOrder)
+        if let all = try c.decodeIfPresent([BackupPlace].self, forKey: .backups) { backups = all }
+        else if let old = try decoder.container(keyedBy: OldKeys.self).decodeIfPresent(String.self, forKey: .secondPath), !old.isEmpty {
+            // The same file has to give the same template every time it is read.
+            backups = [BackupPlace(id: id, path: old)]
+        }
         // A newer version may know more editors.
         openIn = try? c.decodeIfPresent(Editor.self, forKey: .openIn)
         if mode == .perCategory {
@@ -152,10 +183,8 @@ public struct Profile: Codable, Hashable, Identifiable, Sendable {
 
     /// Every folder that recordings can go to.
     public var destinations: [String] {
-        ([basePath, secondPath] + places.map(\.path) + rules.map(\.path) + cardPaths.values + categoryPaths.values).filter { !$0.isEmpty }
+        ([basePath] + backups.map(\.path) + places.map(\.path) + rules.map(\.path) + cardPaths.values + categoryPaths.values).filter { !$0.isEmpty }
     }
-
-    public var second: URL? { secondPath.isEmpty ? nil : URL(fileURLWithPath: secondPath, isDirectory: true) }
 
     /// The place for everything that has none of its own.
     public var main: Place {

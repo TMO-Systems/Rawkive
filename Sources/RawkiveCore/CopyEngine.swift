@@ -1,16 +1,18 @@
 import Foundation
 
 /// Proof that a card file and its copy had the same contents, and what both looked like at that time.
-/// If a second copy is wanted, this only exists once both are proven.
+/// If backups are wanted, this only exists once every one of them is proven.
 public struct VerifiedPair: Sendable {
     struct Copy: Sendable { let url: URL; let stamp: FileStamp }
     public let source: MediaFile
     public let copy: URL
     let sourceStamp: FileStamp
     let copyStamp: FileStamp
-    var second: Copy?
-    public var hasSecond: Bool { second != nil }
-    public var secondCopy: URL? { second?.url }
+    var backups: [Copy] = []
+    let hash: Data
+    public var backupCopies: [URL] { backups.map(\.url) }
+    var copies: [Copy] { [Copy(url: copy, stamp: copyStamp)] + backups }
+    public var fingerprint: Fingerprint { Fingerprint(hash, of: source, copies: copies.map { ($0.url, $0.stamp) }) }
 }
 
 public struct WorkProgress: Sendable {
@@ -23,7 +25,20 @@ public struct WorkProgress: Sendable {
     /// How often every byte is handled: reading and, with a comparison, reading back.
     public var passes: Int64 = 1
     /// Bytes per second need the size of the files and not the size of the work.
-    public var freshBytes: Int64 { folders.values.reduce(0) { $0 + $1.doneBytes } / max(1, passes) }
+    public var freshBytes: Int64 { (earlierBytes + folders.values.reduce(0) { $0 + $1.doneBytes }) / max(1, passes) }
+    var earlierBytes: Int64 = 0
+    /// The size of the files, however many places they go to.
+    public var size: Int64 = 0
+    /// One round fills all places, or the main place and every backup get a round of their own.
+    public var rounds = 1, round = 0
+    /// The place that is filled now, 0 for the main one. Nil while all are filled at once.
+    public var place: Int?
+    public var roundFraction: Double {
+        let one = Double(totalBytes) / Double(max(1, rounds))
+        return one > 0 ? min(1, max(0, (Double(doneBytes) - one * Double(round)) / one)) : 0
+    }
+    /// Everything that is left can also be read from a checked copy.
+    public var cardFree = false
     /// Where this run puts files. Files copied earlier are not included.
     public var folders: [String: FolderProgress] = [:]
     public var fraction: Double { totalBytes > 0 ? min(1, Double(doneBytes) / Double(totalBytes)) : 0 }
@@ -40,9 +55,42 @@ public struct FolderProgress: Sendable, Equatable {
 public struct FileFailure: Sendable, Codable, Hashable {
     public let path: String
     public let reason: String
-    /// Starts the reason if the first copy is fine.
-    public static let second = "second copy: "
-    public init(path: String, reason: String) { self.path = path; self.reason = reason }
+    /// The backup that lacks the file. Nil if it is about the main place.
+    public var place: String?
+    /// Starts the reason if only a backup is affected.
+    public static let backup = "backup: "
+    /// Follows if the file could not be read. Otherwise the drive it goes to is the problem.
+    public static let reading = "reading: "
+    public var isBackup: Bool { reason.hasPrefix(Self.backup) }
+    public init(path: String, reason: String, place: String? = nil) { self.path = path; self.reason = reason; self.place = place }
+}
+
+/// Where the engine reads a file.
+public enum Origin: Hashable, Sendable {
+    case card
+    /// 0 is the main place, then come the backups.
+    case place(Int)
+}
+
+/// Lets the user take the card out while backups are still made from a checked copy.
+public final class CardUse: @unchecked Sendable {
+    private let lock = NSLock()
+    private var released = false, reading = false
+    public init() {}
+    public func release() { lock.withLock { released = true } }
+    public var isFree: Bool { lock.withLock { released && !reading } }
+    func begin() -> Bool { lock.withLock { reading = !released; return reading } }
+    func end() { lock.withLock { reading = false } }
+}
+
+/// How fast each place was read.
+private final class Meter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var sums: [Origin: (bytes: Double, seconds: Double)] = [:]
+    func timer(_ o: Origin) -> ReadTimer {
+        { bytes, seconds in self.lock.withLock { let s = self.sums[o] ?? (0, 0); self.sums[o] = (s.bytes + Double(bytes), s.seconds + seconds) } }
+    }
+    func speed(_ o: Origin) -> Double { lock.withLock { sums[o].map { $0.seconds > 0 ? $0.bytes / $0.seconds : 0 } ?? 0 } }
 }
 
 public struct CopyResult: Sendable {
@@ -58,9 +106,19 @@ public struct CopyResult: Sendable {
     public var folders: Set<String> = []
     /// Parts of the card that could not be read. Something may be missing.
     public var unreadable: [String] = []
+    /// Checked copies with their checksums, also of files that still lack one.
+    public var fingerprints: [Fingerprint] = []
+    /// Files that were to be checked but are only in the cloud. Their originals stay.
+    public var cloudOnly = 0
+    /// Sources that failed on the way. The rest came from another one.
+    public var lostOrigins: Set<Origin> = []
+    /// Where backups were read from.
+    public var backupOrigins: Set<Origin> = []
     public var isComplete: Bool { failures.isEmpty && !cancelled && unreadable.isEmpty }
-    /// Files that only lack their second copy.
-    public var secondFailures: Int { failures.filter { $0.reason.hasPrefix(FileFailure.second) }.count }
+    /// Files that are missing in the main place.
+    public var mainFailures: Int { failures.count - failures.filter(\.isBackup).count }
+    /// Files that are missing in a backup.
+    public func backupFailures(_ place: String? = nil) -> Int { Set(failures.filter { $0.isBackup && (place == nil || $0.place == place) }.map(\.path)).count }
 }
 
 public struct NotEnoughSpace: Error { public let volume: String; public let needed: Int64; public let available: Int64 }
@@ -92,20 +150,20 @@ public struct CopyEngine: Sendable {
     public init() {}
 
     /// Checks free space for everything that is not there yet.
-    public func checkSpace(_ plan: [PlannedGroup], known: [String: String] = [:], knownSecond: [String: String] = [:]) throws {
-        let all = try space(plan, known: known, knownSecond: knownSecond)
+    public func checkSpace(_ plan: [PlannedGroup], known: [String: String] = [:], backups: [[String: String]] = []) throws {
+        let all = try space(plan, known: known, backups: backups)
         for s in all { if let limit = s.limit, s.largest > limit { throw FileTooLarge(drive: s.name, limit: limit) } }
         if let s = all.first(where: { !$0.isEnough }) { throw NotEnoughSpace(volume: s.volume, needed: s.needed, available: s.available) }
     }
 
     /// What is needed and free on every drive of the plan.
-    public func space(_ plan: [PlannedGroup], known: [String: String] = [:], knownSecond: [String: String] = [:]) throws -> [DriveSpace] {
+    public func space(_ plan: [PlannedGroup], known: [String: String] = [:], backups: [[String: String]] = []) throws -> [DriveSpace] {
         var needed: [String: (URL, Int64)] = [:], largest: [String: Int64] = [:]
         var folders: [String: (String, URL)] = [:]
         for item in plan.flatMap(\.files) {
-            for (place, folder) in [item.folder, item.second].enumerated() {
-                guard let folder, existingCopy(item.file, place == 0 ? known : knownSecond) == nil else { continue }
-                let target = folder.appendingPathComponent(item.url(suffix: 0).lastPathComponent)
+            for place in 0...item.backups.count {
+                guard existingCopy(item.file, place == 0 ? known : backups.at(place - 1)) == nil else { continue }
+                let target = place == 0 ? item.url(suffix: 0) : item.url(in: item.backups[place - 1], suffix: 0), folder = target.deletingLastPathComponent()
                 if FileStamp(target)?.size == item.file.size { continue }
                 // Asking once per folder is enough, a card can have thousands of files.
                 let (volume, near): (String, URL)
@@ -133,173 +191,336 @@ public struct CopyEngine: Sendable {
     /// Copies, reads every copy back and compares it. Existing files are never replaced.
     /// - Parameter verify: without it copies are not read back. They then never count as verified.
     /// - Parameter known: earlier copies by `MediaFile.id`. They are skipped if still present.
-    /// - Parameter knownSecond: the same for second copies. A file is skipped only if both are there.
+    /// - Parameter backups: the same for every backup. A file is skipped only if it is everywhere.
     /// - Parameter verifyKnown: also compares skipped files, which is required before deleting them.
-    public func run(_ plan: [PlannedGroup], known: [String: String] = [:], knownSecond: [String: String] = [:], verifyKnown: Bool = false, verify: Bool = true,
-                    cancel: CancelToken, progress: @escaping (WorkProgress) -> Void) -> CopyResult {
-        var result = work(plan, known: [known, knownSecond], verifyKnown: verifyKnown, verify: verify, cancel: cancel, progress: progress)
-        do { try FileIO.settle(result.folders) } catch {
-            // The copies may not survive a power failure, so no original may go.
-            result.verified = []
-            result.failures.append(FileFailure(path: result.folders.sorted().first ?? "", reason: describe(error)))
-        }
-        return result
+    public func run(_ plan: [PlannedGroup], known: [String: String] = [:], backups: [[String: String]] = [], order: BackupOrder = .mainFirst, verifyKnown: Bool = false, verify: Bool = true,
+                    card: CardUse = CardUse(), cancel: CancelToken, progress: @escaping (WorkProgress) -> Void) -> CopyResult {
+        Run(engine: self, plan: plan, known: [known] + backups, order: order, verifyKnown: verifyKnown, verify: verify, card: card, cancel: cancel, progress: progress).start()
     }
 
-    /// One file of the card and what is known about its copies. Place 0 is the first copy, place 1 the second.
+    /// One file of the card and what is known about its copies. Place 0 is the main one, then come the backups.
     private struct Item {
         let plan: PlannedFile
-        var missing: [Int] = []
-        /// Follows the first copy if that one already exists under another project or name.
-        var second: PlannedFile?
-        private var source: FileStamp?
-        private var proofs: [Int: VerifiedPair.Copy] = [:]
-        private var changed = false
+        /// Copies that exist, from an earlier import or from this one.
+        var urls: [Int: URL] = [:]
+        /// The contents when the card was first read. Every copy has to match, wherever it is made from.
+        var hash: Data?
+        var source: FileStamp?
+        var proofs: [Int: VerifiedPair.Copy] = [:]
+        /// Places that got a new file.
+        var made = Set<Int>()
+        /// Neither the card nor a copy could be read. Trying again for every backup would take long.
+        var unreadable = false
+        var isCloudOnly = false
+        var rounds = 0
 
-        init(_ plan: PlannedFile) { self.plan = plan }
-        static func places(_ plan: PlannedFile) -> [Int] { plan.secondRoot == nil ? [0] : [0, 1] }
+        var file: MediaFile { plan.file }
+        var places: Range<Int> { 0..<plan.backups.count + 1 }
 
         func target(_ place: Int, _ suffix: Int) -> URL {
-            if place == 0 { return plan.url(suffix: suffix) }
-            if let second { return second.url(suffix: suffix) }
-            return (plan.second ?? plan.folder).appendingPathComponent(plan.url(suffix: suffix).lastPathComponent)
-        }
-
-        mutating func prove(_ place: Int, _ url: URL, _ stamp: FileStamp, source new: FileStamp) {
-            if let source, source != new { changed = true }
-            source = new
-            proofs[place] = .init(url: url, stamp: stamp)
+            place == 0 ? plan.url(suffix: suffix) : plan.url(in: plan.backups[place - 1], suffix: suffix, like: urls[0])
         }
 
         /// Nil until every copy is proven.
         var pair: VerifiedPair? {
-            guard !changed, let source, let first = proofs[0] else { return nil }
-            if plan.secondRoot != nil, proofs[1] == nil { return nil }
-            return VerifiedPair(source: plan.file, copy: first.url, sourceStamp: source, copyStamp: first.stamp, second: proofs[1])
+            guard let source, let hash, let first = proofs[0], places.allSatisfy({ proofs[$0] != nil }) else { return nil }
+            return VerifiedPair(source: file, copy: first.url, sourceStamp: source, copyStamp: first.stamp, backups: places.dropFirst().compactMap { proofs[$0] }, hash: hash)
         }
     }
 
-    private func work(_ plan: [PlannedGroup], known: [[String: String]], verifyKnown: Bool, verify: Bool, cancel: CancelToken, progress: @escaping (WorkProgress) -> Void) -> CopyResult {
-        var result = CopyResult()
-        var state = WorkProgress()
-        let all = plan.flatMap(\.files)
-        state.totalFiles = all.count
-        // Every file is read once and, if verified, read back once. Two drives work at the same time.
-        let passes: Int64 = verify ? 2 : 1
-        state.passes = passes
-        state.totalBytes = all.reduce(0) { $0 + $1.file.size * passes }
-        for item in all where Item.places(item).contains(where: { existingCopy(item.file, known[$0]) == nil }) {
-            state.folders[item.folder.path, default: FolderProgress()].files += 1
-            state.folders[item.folder.path]!.bytes += item.file.size * passes
-        }
+    /// One import.
+    private final class Run {
+        let engine: CopyEngine, order: BackupOrder, verifyKnown, verify: Bool
+        let card: CardUse, cancel: CancelToken, progress: (WorkProgress) -> Void
+        let plan: [PlannedGroup]
+        /// Reading and, if verified, reading back.
+        let passes: Int64
+        var items: [[Item]]
+        var result = CopyResult(), state = WorkProgress()
+        let meter = Meter()
         var claimed = Set<String>()
-        defer { Claims.shared.release(claimed) }
         /// The first number that this run has not used yet, by name. Otherwise 5,000 pictures of one name take minutes.
         var free: [String: Int] = [:]
-        for folder in Set(all.map(\.folder) + all.compactMap(\.second)) { FileIO.removeLeftovers(in: folder) }
+        var folders: [Int: Set<String>] = [:]
+        var remote: [Int: Bool] = [:], drives: [Int: Int32] = [:]
 
-        for planned in plan {
-            if cancel.isCancelled { result.cancelled = true; break }
-            var open: [Item] = []
-            // Skip what an earlier run has already copied.
-            for p in planned.files {
-                var item = Item(p)
-                let there = Item.places(p).compactMap { place in existingCopy(p.file, known[place]).map { (place: place, url: $0) } }
-                var good = Set(there.map(\.place))
-                if verifyKnown, !there.isEmpty {
-                    good = []
-                    if let (source, stamps) = try? compare(p.file, there.map(\.url), cancel) {
-                        for (copy, stamp) in zip(there, stamps) { if let stamp { good.insert(copy.place); item.prove(copy.place, copy.url, stamp, source: source) } }
-                    }
-                }
-                item.missing = Item.places(p).filter { !good.contains($0) }
-                if item.missing == [1], let first = there.first(where: { $0.place == 0 }) { item.second = p.secondLike(first.url) }
-                if !item.missing.isEmpty { open.append(item); continue }
-                if let pair = item.pair { result.verified.append(pair) }
-                result.alreadyThere += 1
-                state.doneFiles += 1
-                state.doneBytes += p.file.size * passes
-                progress(state)
+        init(engine: CopyEngine, plan: [PlannedGroup], known: [[String: String]], order: BackupOrder, verifyKnown: Bool, verify: Bool, card: CardUse, cancel: CancelToken, progress: @escaping (WorkProgress) -> Void) {
+            self.engine = engine; self.plan = plan; self.order = order; self.verifyKnown = verifyKnown; self.verify = verify; passes = verify ? 2 : 1
+            self.card = card; self.cancel = cancel; self.progress = progress
+            // Asked now, because the card may be gone later.
+            items = plan.map { $0.files.map { p in
+                var item = Item(plan: p)
+                for place in item.places { item.urls[place] = engine.existingCopy(p.file, known.at(place)) }
+                return item
+            } }
+        }
+
+        func start() -> CopyResult {
+            defer { Claims.shared.release(claimed) }
+            let all = items.flatMap { $0 }, places = Array(all.first?.places ?? 0..<1)
+            for folder in Set(all.flatMap { item in item.places.map { item.target($0, 1).deletingLastPathComponent() } }) { FileIO.removeLeftovers(in: folder) }
+            let rounds = order == .together ? [places] : places.map { [$0] }
+            // In every round a file is read once and, if verified, read back once. Several drives work at the same time.
+            state.passes = passes
+            state.size = all.reduce(0) { $0 + $1.file.size }
+            state.rounds = rounds.count
+            state.totalFiles = all.count
+            state.totalBytes = state.size * passes * Int64(rounds.count)
+            for (n, places) in rounds.enumerated() {
+                begin(n, places)
+                let goesOn = fill(places)
+                settle(places)
+                if !goesOn { result.cancelled = true; break }
             }
-            if open.isEmpty { continue }
+            for item in items.joined() {
+                if item.made.contains(0) || !item.made.isEmpty && item.urls[0] != nil { result.copied += 1; result.copiedBytes += item.file.size }
+                else if item.made.isEmpty, item.rounds == rounds.count, item.places.allSatisfy({ item.urls[$0] != nil }) { result.alreadyThere += 1 }
+                if let pair = item.pair { result.verified.append(pair) }
+                if item.isCloudOnly { result.cloudOnly += 1 }
+                if let hash = item.hash, !item.proofs.isEmpty { result.fingerprints.append(Fingerprint(hash, of: item.file, copies: item.proofs.sorted { $0.key < $1.key }.map { ($0.value.url, $0.value.stamp) })) }
+            }
+            return result
+        }
 
-            // One suffix for the whole group keeps its names matching, in both places.
-            let base = open.flatMap { item in item.missing.map { item.target($0, 1).path.lowercased() } }.joined(separator: "\n")
-            var suffix = free[base] ?? 1
-            var present: [[Int: (stamp: FileStamp, source: FileStamp)]] = []
-            search: while true {
-                present = open.map { _ in [:] }
-                for (n, item) in open.enumerated() {
-                    if cancel.isCancelled { break search }
-                    let targets = item.missing.map { (place: $0, url: item.target($0, suffix)) }
-                    if targets.contains(where: { Claims.shared.contains($0.url.path.lowercased()) }) { suffix += 1; continue search }
-                    let existing = targets.filter { var s = stat(); return lstat($0.url.path, &s) == 0 }
-                    if existing.isEmpty { continue }
-                    guard let (source, stamps) = try? compare(item.plan.file, existing.map(\.url), cancel), !stamps.contains(where: { $0 == nil }) else { suffix += 1; continue search }
-                    for (copy, stamp) in zip(existing, stamps) { present[n][copy.place] = (stamp!, source) }
+        private func begin(_ round: Int, _ places: [Int]) {
+            state.earlierBytes += state.folders.values.reduce(0) { $0 + $1.doneBytes }
+            state.folders = [:]; state.doneFiles = 0
+            state.round = round; state.place = state.rounds > 1 ? places[0] : nil
+            state.doneBytes = state.size * passes * Int64(round)
+            for item in items.joined() where places.contains(where: { item.urls[$0] == nil }) {
+                state.folders[item.plan.folder.path, default: FolderProgress()].files += 1
+                state.folders[item.plan.folder.path]!.bytes += item.file.size * passes
+            }
+            state.cardFree = round > 0 && items.joined().allSatisfy { item in
+                item.unreadable || !copies(item).isEmpty || !item.places.contains { item.urls[$0] == nil || verifyKnown && item.proofs[$0] == nil }
+            }
+            progress(state)
+        }
+
+        /// False if the user stopped it.
+        private func fill(_ places: [Int]) -> Bool {
+            // One number for the whole group keeps its names matching, in all places. Folders that look like the card keep the names of the card.
+            var tracks = places.filter { !looksLikeCard($0) }.isEmpty ? [] : [places.filter { !looksLikeCard($0) }]
+            tracks += places.filter(looksLikeCard).map { [$0] }
+            for g in items.indices {
+                if cancel.isCancelled { return false }
+                var open: [Int] = []
+                for i in items[g].indices {
+                    if verifyKnown { check(g, i, places) }
+                    if cancel.isCancelled { return false }
+                    if !items[g][i].unreadable, places.contains(where: { items[g][i].urls[$0] == nil }) { open.append(i); continue }
+                    items[g][i].rounds += 1
+                    state.doneFiles += 1
+                    state.doneBytes += items[g][i].file.size * passes
+                    progress(state)
                 }
-                let names = open.flatMap { item in item.missing.map { item.target($0, suffix).path.lowercased() } }
+                if open.isEmpty { continue }
+                var targets: [Int: [(place: Int, url: URL)]] = [:]
+                for track in tracks {
+                    guard let found = names(g, open, track) else { return false }
+                    for (i, list) in found { targets[i, default: []] += list }
+                }
+                for i in open {
+                    guard copy(g, i, targets[i] ?? []) else { return false }
+                    items[g][i].rounds += 1
+                }
+            }
+            return true
+        }
+
+        private func looksLikeCard(_ place: Int) -> Bool { place > 0 && plan.first?.files.first?.backups[place - 1].layout == .card }
+
+        /// Compares what an earlier import has already copied. What differs is copied again.
+        private func check(_ g: Int, _ i: Int, _ places: [Int]) {
+            let there = places.compactMap { place in items[g][i].urls[place].map { (place: place, url: $0) } }
+            // Reading them would download them. They are there, but they prove nothing.
+            let local = there.filter { !FileIO.isDataless($0.url) }
+            if local.count < there.count { items[g][i].isCloudOnly = true }
+            if local.isEmpty { return }
+            let stamps = (try? same(g, i, local.map(\.url))) ?? local.map { _ in nil }
+            for (copy, stamp) in zip(local, stamps) {
+                if let stamp { items[g][i].proofs[copy.place] = .init(url: copy.url, stamp: stamp) } else { items[g][i].urls[copy.place] = nil }
+            }
+        }
+
+        private func same(_ g: Int, _ i: Int, _ urls: [URL]) throws -> [FileStamp?] {
+            let item = items[g][i]
+            if let hash = item.hash { return try engine.compare(hash, size: item.file.size, urls, cancel) }
+            let r = try engine.compare(item.file, urls, cancel)
+            if let hash = r.hash { items[g][i].hash = hash; items[g][i].source = r.source }
+            return r.copies
+        }
+
+        /// Finds free names for a group and claims them. Copies that are there under these names already are accepted. Nil if the user stopped it.
+        private func names(_ g: Int, _ open: [Int], _ track: [Int]) -> [Int: [(place: Int, url: URL)]]? {
+            func targets(_ suffix: Int) -> [(i: Int, place: Int, url: URL)] {
+                open.flatMap { i in track.filter { items[g][i].urls[$0] == nil }.map { (i, $0, items[g][i].target($0, suffix)) } }
+            }
+            let first = targets(1)
+            if first.isEmpty { return [:] }
+            let base = first.map { $0.url.path.lowercased() }.joined(separator: "\n")
+            var suffix = free[base] ?? 1
+            search: while true {
+                let wanted = targets(suffix)
+                var present: [(i: Int, place: Int, url: URL, stamp: FileStamp)] = []
+                for i in open {
+                    if cancel.isCancelled { return nil }
+                    let own = wanted.filter { $0.i == i }
+                    if own.contains(where: { Claims.shared.contains($0.url.path.lowercased()) }) { suffix += 1; continue search }
+                    let existing = own.filter { var s = stat(); return lstat($0.url.path, &s) == 0 }
+                    if existing.isEmpty { continue }
+                    guard let stamps = try? same(g, i, existing.map(\.url)), !stamps.contains(where: { $0 == nil }) else { suffix += 1; continue search }
+                    for (copy, stamp) in zip(existing, stamps) { present.append((i, copy.place, copy.url, stamp!)) }
+                }
+                let names = wanted.map { $0.url.path.lowercased() }
                 if !Claims.shared.take(names) { suffix += 1; continue }
                 claimed.formUnion(names)
                 if suffix == free[base] ?? 1 { free[base] = suffix + 1 }
-                break
-            }
-            if cancel.isCancelled { result.cancelled = true; break }
-
-            for (n, var item) in open.enumerated() {
-                let file = item.plan.file, folder = item.plan.folder.path
-                let targets = item.missing.map { (place: $0, url: item.target($0, suffix)) }
-                state.current = file.name
-                let before = state.doneBytes
-                let folderBefore = state.folders[folder]?.doneBytes ?? 0
-                progress(state)
-                func made(_ url: URL) {
-                    result.copies[file.ledgerKey, default: []].append(url.path)
-                    result.folders.insert(url.deletingLastPathComponent().path)
-                }
-                for t in targets { if let p = present[n][t.place] { item.prove(t.place, t.url, p.stamp, source: p.source); made(t.url) } }
-                let new = targets.filter { present[n][$0.place] == nil }
-                if new.isEmpty { result.alreadyThere += 1 } else {
-                    do {
-                        let (source, written) = try copyOne(file, to: new.map(\.url), verify: verify, cancel: cancel) { n in
-                            state.doneBytes += n
-                            state.folders[folder]?.doneBytes += n
-                            progress(state)
-                        }
-                        var errors: [Int: Error] = [:]
-                        for (t, outcome) in zip(new, written) {
-                            switch outcome {
-                            case .success(let stamp):
-                                made(t.url)
-                                if verify { item.prove(t.place, t.url, stamp, source: source) }
-                            case .failure(let error): errors[t.place] = error
-                            }
-                        }
-                        // Without its first copy a file does not count as copied.
-                        if errors[new[0].place] == nil { result.copied += 1; result.copiedBytes += file.size }
-                        if let error = errors[0] { result.failures.append(FileFailure(path: file.relativePath, reason: describe(error))) }
-                        else if let error = errors[1] { result.failures.append(FileFailure(path: file.relativePath, reason: FileFailure.second + describe(error))) }
-                    } catch is CancellationError {
-                        result.cancelled = true
-                        return result
-                    } catch {
-                        result.failures.append(FileFailure(path: file.relativePath, reason: (new[0].place == 1 ? FileFailure.second : "") + describe(error)))
-                    }
-                }
-                if let pair = item.pair { result.verified.append(pair) }
-                state.doneBytes = before + file.size * passes
-                state.folders[folder]?.doneBytes = folderBefore + file.size * passes
-                state.folders[folder]?.doneFiles += 1
-                state.doneFiles += 1
-                progress(state)
+                for p in present { items[g][p.i].proofs[p.place] = .init(url: p.url, stamp: p.stamp); exists(g, p.i, p.place, p.url) }
+                return Dictionary(grouping: wanted.filter { items[g][$0.i].urls[$0.place] == nil }, by: \.i).mapValues { $0.map { ($0.place, $0.url) } }
             }
         }
-        return result
+
+        private func exists(_ g: Int, _ i: Int, _ place: Int, _ url: URL) {
+            items[g][i].urls[place] = url
+            result.copies[items[g][i].file.ledgerKey, default: []].append(url.path)
+            let folder = url.deletingLastPathComponent().path
+            result.folders.insert(folder)
+            folders[place, default: []].insert(folder)
+        }
+
+        /// Copies of this file that can be read instead of the card.
+        private func copies(_ item: Item) -> [Int] {
+            guard item.hash != nil else { return [] }
+            return item.places.filter { p in item.urls[p].map { (item.proofs[p] != nil || !verify && item.made.contains(p)) && !FileIO.isDataless($0) } == true }
+        }
+
+        /// The fastest source comes first. Cloud folders and network drives are only used without the card.
+        private func origins(_ item: Item, for places: [Int]) -> [Origin] {
+            let copies = copies(item), busy = Set(places.map { drive($0, item) })
+            func rank(_ o: Origin) -> (Int, Int, Double) {
+                let lost = result.lostOrigins.contains(o) ? 1 : 0
+                guard case .place(let p) = o else { return (lost, 0, -meter.speed(o)) }
+                // Reading and writing on one drive would slow both down.
+                return (lost, isRemote(p, item) || busy.contains(drive(p, item)) ? 1 : 0, -meter.speed(o))
+            }
+            return ([.card] + copies.map(Origin.place)).map { ($0, rank($0)) }.enumerated().sorted { ($0.element.1.0, $0.element.1.1, $0.element.1.2, $0.offset) < ($1.element.1.0, $1.element.1.1, $1.element.1.2, $1.offset) }.map(\.element.0)
+        }
+
+        private func base(_ place: Int, _ item: Item) -> URL { place == 0 ? item.plan.root ?? item.plan.folder : item.plan.backups[place - 1].url }
+        private func isRemote(_ place: Int, _ item: Item) -> Bool {
+            // The main place can be several folders.
+            if place == 0, let url = item.urls[0] { return FileIO.isCloud(url) || known(&remote, place) { FileIO.isRemote(base(place, item)) } }
+            return known(&remote, place) { FileIO.isRemote(base(place, item)) }
+        }
+        private func drive(_ place: Int, _ item: Item) -> Int32 {
+            known(&drives, place) { var s = stat(); return stat(engine.nearestExisting(base(place, item)).path, &s) == 0 ? s.st_dev : -1 - Int32(place) }
+        }
+        private func known<T>(_ list: inout [Int: T], _ place: Int, _ find: () -> T) -> T {
+            if let old = list[place] { return old }
+            let new = find()
+            list[place] = new
+            return new
+        }
+
+        /// True if a source as a whole is the problem, and not just this file.
+        private func isLost(_ o: Origin, _ error: Error, _ item: Item) -> Bool {
+            let root: URL
+            switch o {
+            case .card: root = URL(fileURLWithPath: String(item.file.url.path.dropLast(item.file.relativePath.count)))
+            case .place(let p): root = base(p, item)
+            }
+            if !FileManager.default.fileExists(atPath: root.path) { return true }
+            guard case FileIOError.posix(let code, _) = error else { return false }
+            return ![ENOENT, EACCES, EPERM].contains(code)
+        }
+
+        /// False if the user stopped it.
+        private func copy(_ g: Int, _ i: Int, _ targets: [(place: Int, url: URL)]) -> Bool {
+            let item = items[g][i], file = item.file, folder = item.plan.folder.path
+            state.current = file.name
+            let before = state.doneBytes, folderBefore = state.folders[folder]?.doneBytes ?? 0
+            progress(state)
+            if !targets.isEmpty {
+                let places = targets.map(\.place), sources = origins(item, for: places)
+                var last: Error = FileIOError.posix(ENOENT, file.url.path), done = false
+                for origin in sources {
+                    var url = file.url
+                    if case .place(let p) = origin { url = item.urls[p]! } else if !card.begin() { continue }
+                    defer { if origin == .card { card.end() } }
+                    do {
+                        let r = try engine.copyOne(file, from: url, expecting: items[g][i].hash, to: targets.map(\.url), verify: verify, cancel: cancel,
+                                                   timer: meter.timer(origin), copyTimer: { [meter] in meter.timer(.place(places[$0])) }) { n in
+                            self.state.doneBytes += n
+                            self.state.folders[folder]?.doneBytes += n
+                            self.progress(self.state)
+                        }
+                        if items[g][i].hash == nil { items[g][i].hash = r.hash; items[g][i].source = r.source }
+                        if places[0] > 0 { result.backupOrigins.insert(origin) }
+                        for (t, outcome) in zip(targets, r.copies) {
+                            switch outcome {
+                            case .success(let stamp):
+                                items[g][i].made.insert(t.place)
+                                if verify { items[g][i].proofs[t.place] = .init(url: t.url, stamp: stamp) }
+                                exists(g, i, t.place, t.url)
+                            case .failure(let error): fail(item, t.place, error)
+                            }
+                        }
+                        done = true
+                    } catch is CancellationError { return false }
+                    catch let error as SourceError {
+                        last = error.reason
+                        if isLost(origin, last, item) { result.lostOrigins.insert(origin) }
+                        state.doneBytes = before
+                        state.folders[folder]?.doneBytes = folderBefore
+                        continue
+                    } catch {
+                        // Every target failed. Another source would not help.
+                        for p in places { fail(item, p, error) }
+                        done = true
+                    }
+                    break
+                }
+                if !done {
+                    items[g][i].unreadable = true
+                    if places.contains(0) { result.failures.append(FileFailure(path: file.relativePath, reason: FileFailure.reading + describe(last))) }
+                    else { for p in item.places where p > 0 && items[g][i].urls[p] == nil { fail(item, p, last, reading: true) } }
+                }
+            }
+            state.doneBytes = before + file.size * passes
+            state.folders[folder]?.doneBytes = folderBefore + file.size * passes
+            state.folders[folder]?.doneFiles += 1
+            state.doneFiles += 1
+            progress(state)
+            return true
+        }
+
+        private func fail(_ item: Item, _ place: Int, _ error: Error, reading: Bool = false) {
+            result.failures.append(FileFailure(path: item.file.relativePath, reason: (place > 0 ? FileFailure.backup : "") + (reading ? FileFailure.reading : "") + describe(error), place: place > 0 ? item.plan.backups[place - 1].path : nil))
+        }
+
+        /// Copies that may not survive a power failure prove nothing, so no original may go.
+        private func settle(_ places: [Int]) {
+            for p in places {
+                do { try FileIO.settle(folders[p] ?? []) } catch {
+                    for g in items.indices { for i in items[g].indices { items[g][i].proofs[p] = nil } }
+                    let path = p > 0 ? plan.first?.files.first?.backups[p - 1].path : nil
+                    result.failures.append(FileFailure(path: folders[p]?.sorted().first ?? "", reason: (p > 0 ? FileFailure.backup : "") + describe(error), place: path))
+                }
+            }
+        }
     }
 
+    /// The file could not be read. Its targets are fine.
+    struct SourceError: Error { let reason: Error }
+
     /// Reads the file once and writes it to every target. A target that fails does not stop the others.
-    /// Throws if the card file is the problem or if no target is left.
-    func copyOne(_ file: MediaFile, to targets: [URL], verify: Bool = true, cancel: CancelToken, progress: (Int64) -> Void) throws -> (source: FileStamp, copies: [Result<FileStamp, Error>]) {
+    /// Throws `SourceError` if the source is the problem, and any other error if no target is left.
+    /// - Parameter url: a copy to read instead of the card.
+    /// - Parameter expected: the checksum of the card file, if it was read before.
+    func copyOne(_ file: MediaFile, from url: URL, expecting expected: Data?, to targets: [URL], verify: Bool = true, cancel: CancelToken,
+                 timer: ReadTimer? = nil, copyTimer: (Int) -> ReadTimer? = { _ in nil }, progress: (Int64) -> Void) throws -> (source: FileStamp, hash: Data, copies: [Result<FileStamp, Error>]) {
+        guard let before = FileStamp(url) else { throw SourceError(reason: FileIOError.posix(ENOENT, url.path)) }
         var errors = [Error?](repeating: nil, count: targets.count)
         for (i, t) in targets.enumerated() {
             do { try FileManager.default.createDirectory(at: t.deletingLastPathComponent(), withIntermediateDirectories: true) } catch { errors[i] = error }
@@ -308,14 +529,16 @@ public struct CopyEngine: Sendable {
         if open.isEmpty { throw errors[0]! }
         let partials = targets.map { $0.deletingLastPathComponent().appendingPathComponent(".rawkive-\(UUID().uuidString).partial") }
         defer { for p in partials { unlink(p.path) } }
-        guard let before = FileStamp(file.url) else { throw FileIOError.posix(ENOENT, file.url.path) }
-        let read = try FileIO.copy(file.url, to: open.map { partials[$0] }, cancel: cancel, progress: progress)
-        guard FileStamp(file.url) == before else { throw FileIOError.changedWhileReading }
+        let read: (hash: Data, errors: [Error?])
+        do { read = try FileIO.copy(url, to: open.map { partials[$0] }, cancel: cancel, timer: timer, progress: progress) }
+        catch FileIOError.posix(let code, let path) where path == url.path { throw SourceError(reason: FileIOError.posix(code, path)) }
+        guard FileStamp(url) == before else { throw SourceError(reason: FileIOError.changedWhileReading) }
+        if let expected, expected != read.hash { throw SourceError(reason: FileIOError.wrongSource) }
         for (i, error) in zip(open, read.errors) { errors[i] = error }
         open = open.filter { errors[$0] == nil }
         if verify {
-            let share = Int64(open.count)
-            for (i, hash) in zip(open, hashes(open.map { partials[$0] }, cancel, { progress($0 / share) })) {
+            let share = Int64(open.count), now = open
+            for (i, hash) in zip(open, hashes(open.map { partials[$0] }, cancel, timer: { copyTimer(now[$0]) }, { progress($0 / share) })) {
                 switch hash {
                 case .success(let h): if h != read.hash { errors[i] = FileIOError.mismatch }
                 case .failure(let e): errors[i] = e
@@ -324,8 +547,8 @@ public struct CopyEngine: Sendable {
             if let stopped = errors.first(where: { $0 is CancellationError }) ?? nil { throw stopped }
         }
         var dates: [FileAttributeKey: Any] = [.modificationDate: file.modified]
-        if let created = try? file.url.resourceValues(forKeys: [.creationDateKey]).creationDate { dates[.creationDate] = created }
-        return (before, targets.indices.map { i in
+        if let created = try? url.resourceValues(forKeys: [.creationDateKey]).creationDate { dates[.creationDate] = created }
+        return (before, read.hash, targets.indices.map { i in
             if let e = errors[i] { return .failure(e) }
             return Result {
                 try? FileManager.default.setAttributes(dates, ofItemAtPath: partials[i].path)
@@ -337,30 +560,40 @@ public struct CopyEngine: Sendable {
     }
 
     /// Reads files on different drives at the same time.
-    private func hashes(_ urls: [URL], _ cancel: CancelToken, _ progress: (Int64) -> Void = { _ in }) -> [Result<Data, Error>] {
+    private func hashes(_ urls: [URL], _ cancel: CancelToken, timer: (Int) -> ReadTimer? = { _ in nil }, _ progress: (Int64) -> Void = { _ in }) -> [Result<Data, Error>] {
         var results = [Result<Data, Error>](repeating: .failure(FileIOError.mismatch), count: urls.count)
         if urls.isEmpty { return results }
-        let lock = NSLock()
+        let lock = NSLock(), timers = urls.indices.map(timer)
         FileIO.each(urls.count) { i in
-            let r = Result { try FileIO.hash(urls[i], cancel: cancel) { n in lock.withLock { progress(n) } } }
+            let r = Result { try FileIO.hash(urls[i], cancel: cancel, timer: timers[i]) { n in lock.withLock { progress(n) } } }
             lock.withLock { results[i] = r }
         }
         return results
     }
 
     /// Full comparison with several copies, reading the card once. Nil for a copy that differs.
-    func compare(_ file: MediaFile, _ copies: [URL], _ cancel: CancelToken) throws -> (source: FileStamp, copies: [FileStamp?]) {
+    func compare(_ file: MediaFile, _ copies: [URL], _ cancel: CancelToken) throws -> (source: FileStamp, hash: Data?, copies: [FileStamp?]) {
         guard let source = FileStamp(file.url) else { throw FileIOError.posix(ENOENT, file.url.path) }
         let before = copies.map { FileStamp($0) }
         let open = copies.indices.filter { before[$0]?.size == source.size && !FileIO.isDataless(copies[$0]) }
         var good = [FileStamp?](repeating: nil, count: copies.count)
-        if open.isEmpty { return (source, good) }
+        if open.isEmpty { return (source, nil, good) }
         let all = hashes([file.url] + open.map { copies[$0] }, cancel)
         let own = try all[0].get()
         for (i, hash) in zip(open, all.dropFirst()) where (try? hash.get()) == own && FileStamp(copies[i]) == before[i] { good[i] = before[i] }
         try cancel.check()
         guard FileStamp(file.url) == source else { throw FileIOError.changedWhileReading }
-        return (source, good)
+        return (source, own, good)
+    }
+
+    /// Compares copies with a checksum that is already known, so the card is not needed.
+    private func compare(_ hash: Data, size: Int64, _ copies: [URL], _ cancel: CancelToken) throws -> [FileStamp?] {
+        let before = copies.map { FileStamp($0) }
+        let open = copies.indices.filter { before[$0]?.size == size && !FileIO.isDataless(copies[$0]) }
+        var good = [FileStamp?](repeating: nil, count: copies.count)
+        for (i, found) in zip(open, hashes(open.map { copies[$0] }, cancel)) where (try? found.get()) == hash && FileStamp(copies[i]) == before[i] { good[i] = before[i] }
+        try cancel.check()
+        return good
     }
 
     func existingCopy(_ file: MediaFile, _ known: [String: String]) -> URL? {
@@ -382,7 +615,7 @@ func describe(_ error: Error) -> String {
     switch error {
     case FileIOError.posix(let code, _): return String(cString: strerror(code))
     case FileIOError.changedWhileReading: return "changed while reading"
-    case FileIOError.mismatch: return "checksum mismatch"
+    case FileIOError.mismatch, FileIOError.wrongSource: return "checksum mismatch"
     default:
         // macOS wraps the real reason, and its own text names files and folders.
         if let code = posixCode(error) { return String(cString: strerror(code)) }
@@ -397,4 +630,9 @@ private func posixCode(_ error: Error) -> Int32? {
         next = e.userInfo[NSUnderlyingErrorKey] as? NSError
     }
     return nil
+}
+
+extension Array where Element == [String: String] {
+    /// Nothing is known about places that are not listed.
+    func at(_ i: Int) -> [String: String] { indices.contains(i) ? self[i] : [:] }
 }

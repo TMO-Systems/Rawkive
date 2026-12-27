@@ -280,7 +280,7 @@ struct ReadyView: View {
     let tidy: () -> Void
     @State private var inserted = false
 
-    private var deletes: Bool { session.job.deleteAfterCopy && !session.volume.readOnly }
+    private var deletes: Bool { session.deletes }
 
     /// Everything this template would copy is already there.
     private var finished: Bool { session.nothingToDo && session.contents?.unreadable.isEmpty == true }
@@ -310,7 +310,7 @@ struct ReadyView: View {
             }
             if finished {
                 VStack(spacing: 10) {
-                    Button(L("Check Contents", "Inhalt ganz prüfen")) { Task { await session.compare(with: session.mainFolders, second: session.job.second); if session.comparison != nil { tidy() } } }.buttonStyle(SideButton(height: 44))
+                    Button(L("Check Contents", "Inhalt ganz prüfen")) { Task { await session.compare(with: session.mainFolders, backups: session.active.backups.map(\.url)); if session.comparison != nil { tidy() } } }.buttonStyle(SideButton(height: 44))
                         .help(L("Reads both completely and compares every byte", "Liest beides vollständig und vergleicht jedes Byte"))
                     Button(L("Import Anyway", "Trotzdem importieren")) { Task { await session.start(again: true) } }.buttonStyle(QuietButton()).font(.lexend(14))
                 }
@@ -324,8 +324,8 @@ struct ReadyView: View {
                 Toggle(isOn: $session.job.deleteAfterCopy) {
                     Text(L("Delete originals", "Originale löschen"))
                     if session.volume.readOnly { Hint(L("The card is locked.", "Die Karte ist schreibgeschützt.")) }
-                    else if deletes { Hint(session.job.second == nil ? L("Only with a verified copy. This cannot be undone.", "Nur mit geprüfter Kopie. Das ist endgültig.") : L("Only if both copies are verified. This cannot be undone.", "Nur wenn beide Kopien geprüft sind. Das ist endgültig.")) }
-                }.frame(minHeight: 48).disabled(session.volume.readOnly)
+                    else if session.job.deleteAfterCopy { DeleteHint(session: session) }
+                }.padding(.vertical, 8).frame(minHeight: 48).disabled(session.volume.readOnly)
                 Line()
                 Toggle(L("Eject the card", "Karte auswerfen"), isOn: $session.job.ejectAfterCopy).frame(minHeight: 48)
                 Line()
@@ -358,18 +358,24 @@ struct ReadyView: View {
                 Heading(L("Location", "Speicherort"))
                 if let p = preview.problem {
                     Notice(text: p, icon: "exclamationmark.triangle.fill")
-                    if session.missingSecond != nil { WithoutSecondButton(session: session) }
                 } else { KnownNote(session: session, hideButton: finished) }
                 RunEditor(session: session)
             }
         }
     }
 
+    /// What "already saved" is based on.
+    private var proof: String {
+        let n = session.inCloud
+        if n == 0 { return L("Size, time and samples of the contents match.", "Größe, Zeit und Stichproben vom Inhalt stimmen überein.") }
+        return L("Size and time match. \(n) of them \(n == 1 ? "is" : "are") only in the cloud, so the contents were not compared.", "Größe und Zeit stimmen überein. \(n) davon \(n == 1 ? "liegt" : "liegen") nur in der Cloud, dort wurde der Inhalt nicht verglichen.")
+    }
+
     private var summary: String {
         guard let c = session.contents else { return "" }
         if finished {
             let left = c.files.count - session.skipped.count + c.unknownFiles.count
-            return [session.volume.name, L("All \(session.skipped.count) files are there\(session.job.second == nil ? "" : ", in both places"). Name, size, time and samples of the contents match.", "Alle \(session.skipped.count) Dateien sind da\(session.job.second == nil ? "" : ", an beiden Orten"). Name, Größe, Zeit und Stichproben vom Inhalt stimmen überein."),
+            return [session.volume.name, L("All \(session.skipped.count) files are there\(session.leavesOut ? ", except in the backup that is left out" : session.active.backups.isEmpty ? "" : ", in all places").", "Alle \(session.skipped.count) Dateien sind da\(session.leavesOut ? ", nur nicht im ausgelassenen Backup" : session.active.backups.isEmpty ? "" : ", an allen Orten").") + " " + proof,
                     left > 0 ? L("Not part of this template: \(files(left))", "Nicht in dieser Vorlage: \(files(left))") : ""].filter { !$0.isEmpty }.joined(separator: "\n")
         }
         var lines = [[c.device == .unknown ? nil : c.device.title, c.model].compactMap { $0 }.joined(separator: " · "),
@@ -378,6 +384,21 @@ struct ReadyView: View {
         if left > 0 { lines.append(L("Not part of this template: \(files(left))", "Nicht in dieser Vorlage: \(files(left))")) }
         if !c.unknownFiles.isEmpty { lines.append(L("Unknown, stays on the card: \(files(c.unknownFiles.count))", "Unbekannt, bleibt auf der Karte: \(files(c.unknownFiles.count))")) }
         return lines.filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+}
+
+/// What deleting needs, and which originals stay anyway.
+struct DeleteHint: View {
+    let session: CardSession
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if session.leavesOut { Hint(L("The originals stay this time, because a backup is left out.", "Die Originale bleiben diesmal, weil ein Backup ausgelassen wird.")) }
+            else {
+                Hint(session.active.backups.isEmpty ? L("Only with a verified copy. This cannot be undone.", "Nur mit geprüfter Kopie. Das ist endgültig.") : L("Only if the main copy and every backup are verified. This cannot be undone.", "Nur wenn Hauptort und alle Backups geprüft sind. Das ist endgültig."))
+                if session.inCloud > 0 { Hint(cloudKeeps(session.inCloud)) }
+                if session.mainInCloud { Hint(L("The main place is in the cloud. Rawkive checks the copy on this Mac, not whether it is uploaded yet.", "Der Hauptort liegt in der Cloud. Rawkive prüft die Kopie auf diesem Mac, nicht ob sie schon hochgeladen ist.")) }
+            }
+        }.fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -392,7 +413,14 @@ struct CopyingView: View {
             VStack(alignment: .leading, spacing: 8) {
                 PageTitle(session.paused ? L("Import paused", "Import pausiert") : L("Importing", "Import läuft")).contentTransition(.opacity)
                 Text(source).foregroundStyle(Theme.muted).lineLimit(1)
-                if !session.homes.isEmpty { Text(L("To ", "Nach ") + (session.homes + session.secondHomes).map { shortPath($0.path) }.joined(separator: ", ")).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle) }
+                if !session.homes.isEmpty { Text((session.roundTitle ?? L("To", "Nach")) + (session.roundTitle == nil ? " " : ", ") + targets.map { shortPath($0.path) }.joined(separator: ", ")).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle) }
+                if let note = session.safeNote {
+                    HStack(spacing: 16) {
+                        Notice(text: note, icon: "checkmark.circle.fill")
+                        if session.cardFree { ReleaseButton(session: session) }
+                    }.padding(.top, 8)
+                }
+                if let m = session.message { Notice(text: m, icon: "exclamationmark.triangle.fill") }
             }
             Columns(bases: (340, 420), gap: 56, centered: true) {
                 VStack(spacing: 28) {
@@ -417,6 +445,11 @@ struct CopyingView: View {
                 }
             }
         }.padding(.horizontal, 48).padding(.vertical, 40)
+    }
+
+    private var targets: [URL] {
+        guard let p = session.progress.place else { return session.homes + session.backupHomes.flatMap(\.folders) }
+        return p == 0 ? session.homes : session.backupHomes.indices.contains(p - 1) ? session.backupHomes[p - 1].folders : []
     }
 
     private func list(_ rows: [FolderRow]) -> some View {
@@ -451,7 +484,7 @@ struct CopyingView: View {
 
     /// The engine counts reading back as work too. People expect the size of their files.
     /// The size of this import. With a comparison every file is read twice.
-    private var total: Int64 { session.progress.totalBytes / session.progress.passes }
+    private var total: Int64 { session.progress.size }
 
     private var source: String {
         let size = session.progress.totalFiles > 0 ? ", " + files(session.progress.totalFiles) + ", " + bytes(total) : ""
@@ -459,7 +492,17 @@ struct CopyingView: View {
     }
 
     private var amount: String {
-        return L("\(bytes(Int64(Double(total) * session.progress.fraction))) of \(bytes(total))", "\(bytes(Int64(Double(total) * session.progress.fraction))) von \(bytes(total))")
+        let done = bytes(Int64(Double(total) * session.progress.roundFraction))
+        return L("\(done) of \(bytes(total))", "\(done) von \(bytes(total))")
+    }
+}
+
+/// Ejects the card while the backups go on.
+struct ReleaseButton: View {
+    let session: CardSession
+    var height: CGFloat = 36
+    var body: some View {
+        Button(L("Eject the Card", "Karte auswerfen")) { Task { await session.releaseCard() } }.buttonStyle(SideButton(height: height)).disabled(session.releasing || session.paused)
     }
 }
 
@@ -506,12 +549,13 @@ struct ResultView: View {
                     }
                     if let m = session.message { Notice(text: m, icon: "exclamationmark.triangle.fill") }
                     if r.isComplete { LeftBehindNote(session: session) }
+                    AfterNotes(session: session, result: r)
                     EditorNote(session: session)
                     VStack(spacing: 0) {
                         Line()
                         fact(L("Project", "Projekt"), session.projectTitle)
                         fact(compared ? L("Copied and verified", "Kopiert und geprüft") : L("Copied", "Kopiert"), "\(files(r.copied)), \(bytes(r.copiedBytes))")
-                        if let s = session.secondState(r) { fact(L("Second copy", "Zweite Kopie"), s) }
+                        ForEach(session.backupStates(r), id: \.id) { fact($0.name, $0.state) }
                         fact(L("Already there, skipped", "Schon vorhanden, übersprungen"), files(r.alreadyThere))
                         if let d = session.deletion { fact(L("Deleted from the card", "Von der Karte gelöscht"), "\(files(d.deleted)), \(bytes(d.deletedBytes))" + (d.kept.isEmpty ? "" : L(", \(d.kept.count) kept", ", \(d.kept.count) behalten"))) }
                         fact(L("Duration", "Dauer"), duration(session.clock.elapsed) + (session.speed.map { ", \(bytes($0))/s" } ?? ""))
@@ -544,14 +588,14 @@ struct ResultView: View {
     private func explanation(_ r: CopyResult) -> String {
         var parts: [String] = []
         if r.isComplete {
-            if session.everythingVerified { parts.append(L("Every photo, video and audio file on this card has \(session.job.second == nil ? "a verified copy" : "two verified copies").", "Alle Fotos, Videos und Tonaufnahmen dieser Karte sind \(session.job.second == nil ? "" : "doppelt ")geprüft gesichert.")) }
+            if session.everythingVerified { parts.append(L("Every photo, video and audio file on this card has \(session.backupHomes.isEmpty ? "a verified copy" : "\(session.backupHomes.count + 1) verified copies").", "Alle Fotos, Videos und Tonaufnahmen dieser Karte sind \(session.backupHomes.isEmpty ? "" : "\(session.backupHomes.count + 1)-mal ")geprüft gesichert.")) }
             else if r.copied > 0 { parts.append(compared ? L("Every copied file was compared with the original on the card.", "Jede kopierte Datei wurde mit dem Original auf der Karte verglichen.") : L("The copies were not compared with the originals.", "Die Kopien wurden nicht mit den Originalen verglichen.")) }
         } else {
             if !r.unreadable.isEmpty { parts.append(L("Parts of the card could not be read. Do not erase it.", "Teile der Karte waren nicht lesbar. Lösche oder formatiere sie nicht.")) }
-            let second = r.secondFailures
-            if !r.cancelled, second > 0 { parts.append(L("The second copy is missing for \(files(second)). The first copy is fine.", second == 1 ? "Bei 1 Datei fehlt die zweite Kopie. Die erste ist in Ordnung." : "Bei \(second) Dateien fehlt die zweite Kopie. Die erste ist in Ordnung.") + (second == r.failures.count ? L(" Nothing was deleted from the card.", " Von der Karte wurde nichts gelöscht.") : "")) }
+            let backups = r.backupFailures()
+            if !r.cancelled, backups > 0 { parts.append(L("A backup is missing for \(files(backups)).", backups == 1 ? "Bei 1 Datei fehlt ein Backup." : "Bei \(backups) Dateien fehlt ein Backup.") + (r.mainFailures == 0 ? L(" The main place is complete. Nothing was deleted from the card.", " Der Hauptort ist vollständig. Von der Karte wurde nichts gelöscht.") : "")) }
             if session.mounted, r.cancelled || !r.failures.isEmpty { parts.append(L("“Import the Rest” skips finished files.", "„Rest importieren“ überspringt fertige Dateien.")) }
-            if r.cancelled || r.failures.count > second { parts.append(r.cancelled ? L("Files that are already copied stay in the project.", "Bereits kopierte Dateien bleiben im Projekt.") : L("Not copied: \(files(r.failures.count - second)). Nothing was deleted from the card.", "Nicht kopiert: \(files(r.failures.count - second)). Von der Karte wurde nichts gelöscht.")) }
+            if r.cancelled || r.mainFailures > 0 { parts.append(r.cancelled ? L("Files that are already copied stay in the project.", "Bereits kopierte Dateien bleiben im Projekt.") : L("Not copied: \(files(r.mainFailures)). Nothing was deleted from the card.", "Nicht kopiert: \(files(r.mainFailures)). Von der Karte wurde nichts gelöscht.")) }
         }
         parts.append(session.cardNote(r))
         return parts.joined(separator: " ")
@@ -566,6 +610,20 @@ struct ResultView: View {
             }.padding(.vertical, 8).frame(minHeight: 54)
             Line()
         }
+    }
+}
+
+/// Backups that are still missing, sources that failed and originals that stay.
+struct AfterNotes: View {
+    let session: CardSession
+    let result: CopyResult
+    var body: some View {
+        if !session.missedBackups.isEmpty {
+            let names = session.missedBackups.map { "“" + driveName($0.path) + "”" }.joined(separator: ", "), german = session.missedBackups.map { "„" + driveName($0.path) + "“" }.joined(separator: ", ")
+            Notice(text: L("No backup on \(names) yet. Connect the drive and insert this card again, and Rawkive adds what is missing.", "Auf \(german) fehlt das Backup noch. Schließ das Laufwerk an und steck diese Karte wieder ein, dann holt Rawkive es nach."), icon: "externaldrive.fill")
+        }
+        if let note = session.sourceNote(result) { Notice(text: note, icon: "arrow.triangle.2.circlepath") }
+        if result.cloudOnly > 0 { Notice(text: cloudKeeps(result.cloudOnly), icon: "icloud") }
     }
 }
 

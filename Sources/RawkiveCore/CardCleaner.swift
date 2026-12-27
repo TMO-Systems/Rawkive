@@ -1,6 +1,10 @@
 import Foundation
 
-public enum CompareStatus: Sendable { case present, partial, missing }
+public enum CompareStatus: Sendable { 
+    case present, partial, missing
+    /// Copied and checked in an earlier import, but no copy could be compared now.
+    case remembered
+}
 
 public struct ComparedGroup: Identifiable, Sendable {
     public var id: String { group.id }
@@ -13,6 +17,8 @@ public struct CompareResult: Sendable {
     public var groups: [ComparedGroup] = []
     /// Cloud files that were skipped because they are not on this Mac.
     public var skippedCloudFiles = 0
+    /// Files of the card whose copy seems to be one of those. Their originals stay.
+    public var cloudOnly = 0
     public var unreadable: [String] = []
 
     /// Files that may go: every recording of their group has a verified copy.
@@ -27,16 +33,20 @@ public struct CleanResult: Sendable {
 
 public enum CardCleaner {
     /// Finds every card file in the target folders by its full contents. Names do not matter.
-    /// - Parameter second: the folder of the second copy. Files then need a copy in both places.
-    public static func compare(_ contents: CardContents, with targets: [URL], second: URL? = nil, cancel: CancelToken,
+    /// - Parameter backups: files then need a copy in each of these as well.
+    /// - Parameter book: tells which files were copied before, without reading their copies.
+    public static func compare(_ contents: CardContents, with targets: [URL], backups: [URL] = [], book: FingerprintBook = FingerprintBook(), cancel: CancelToken,
                                progress: @escaping (WorkProgress) -> Void) throws -> CompareResult {
         var result = CompareResult()
         let sizes = Set(contents.files.map(\.size))
         let card = contents.root.canonical.path
         var candidates: [Int64: [URL]] = [:]
         var seen = Set<String>()
-        let other = second.map { $0.canonical.path + "/" }
-        for target in targets + (second.map { [$0] } ?? []) {
+        var clouds: [Int64: [Int]] = [:]
+        let others = backups.map { $0.canonical.path + "/" }
+        /// 0 for the compared folders, then come the backups.
+        func place(_ url: URL) -> Int { others.firstIndex { url.path.hasPrefix($0) }.map { $0 + 1 } ?? 0 }
+        for target in targets + backups {
             let root = target.canonical
             let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey], options: [.skipsHiddenFiles]) { url, _ in
                 result.unreadable.append(url.path)
@@ -49,7 +59,7 @@ public enum CardCleaner {
                 if path == card || path.hasPrefix(card + "/") { walker?.skipDescendants(); continue }
                 guard let v = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), v.isRegularFile == true,
                       let size = v.fileSize, size > 0, sizes.contains(Int64(size)), seen.insert(path).inserted else { continue }
-                if FileIO.isDataless(url) { result.skippedCloudFiles += 1; continue }
+                if FileIO.isDataless(url) { result.skippedCloudFiles += 1; if let s = FileStamp(url) { clouds[s.size, default: []].append(s.modifiedSeconds) }; continue }
                 candidates[Int64(size), default: []].append(url)
             }
         }
@@ -74,35 +84,37 @@ public enum CardCleaner {
             return hashes[url.path] ?? nil
         }
 
-        let needsSecond = second != nil
         for group in contents.groups {
             var found: [VerifiedPair] = []
             for file in group.files {
                 try cancel.check()
                 state.current = file.name
                 let before = state.doneBytes
-                if let options = candidates[file.size] {
+                if candidates[file.size] != nil || book.has(size: file.size) {
+                    let options = candidates[file.size] ?? []
                     // The card and the first candidate on every drive work at the same time. Each of them is needed anyway.
-                    var drives = Set<Int32>(), places = Set<Bool>()
+                    var drives = Set<Int32>(), places = Set<Int>()
                     let first = options.filter { url in
-                        guard places.insert(other.map(url.path.hasPrefix) ?? false).inserted, hashes[url.path] == nil, let s = FileStamp(url) else { return false }
+                        guard places.insert(place(url)).inserted, hashes[url.path] == nil, let s = FileStamp(url) else { return false }
                         return drives.insert(s.device).inserted
                     }
                     try read([file.url] + first) { state.doneBytes += $0; progress(state) }
                 }
                 if let options = candidates[file.size], let own = try fingerprint(file.url) {
-                    var first: VerifiedPair.Copy?, second: VerifiedPair.Copy?
+                    var copies: [Int: VerifiedPair.Copy] = [:]
                     for url in options {
-                        let inSecond = other.map(url.path.hasPrefix) ?? false
-                        if inSecond ? second != nil : first != nil { continue }
+                        let place = place(url)
+                        if copies[place] != nil { continue }
                         guard let other = try fingerprint(url), other.0 == own.0,
                               (other.1.device, other.1.inode) != (own.1.device, own.1.inode),
                               // Two names of one file are one copy.
-                              ![first, second].contains(where: { $0.map { ($0.stamp.device, $0.stamp.inode) == (other.1.device, other.1.inode) } == true }) else { continue }
-                        if inSecond { second = .init(url: url, stamp: other.1) } else { first = .init(url: url, stamp: other.1) }
-                        if first != nil, !needsSecond || second != nil { break }
+                              !copies.values.contains(where: { ($0.stamp.device, $0.stamp.inode) == (other.1.device, other.1.inode) }) else { continue }
+                        copies[place] = .init(url: url, stamp: other.1)
+                        if copies.count > backups.count { break }
                     }
-                    if let first, !needsSecond || second != nil { found.append(VerifiedPair(source: file, copy: first.url, sourceStamp: own.1, copyStamp: first.stamp, second: second)) }
+                    if copies.count > backups.count, let first = copies[0] {
+                        found.append(VerifiedPair(source: file, copy: first.url, sourceStamp: own.1, copyStamp: first.stamp, backups: backups.indices.compactMap { copies[$0 + 1] }, hash: own.0))
+                    }
                 }
                 state.doneBytes = before + file.size
                 state.doneFiles += 1
@@ -110,7 +122,10 @@ public enum CardCleaner {
             }
             let ids = Set(found.map(\.source.id))
             let needed = group.primaries.isEmpty ? group.files : group.primaries
-            let status: CompareStatus = needed.allSatisfy { ids.contains($0.id) } ? .present : (found.isEmpty ? .missing : .partial)
+            func remembered(_ f: MediaFile) -> Bool { (hashes[f.url.path] ?? nil).map { book.has($0.0) } == true }
+            let status: CompareStatus = needed.allSatisfy { ids.contains($0.id) } ? .present
+                : needed.allSatisfy { ids.contains($0.id) || remembered($0) } ? .remembered : (found.isEmpty ? .missing : .partial)
+            result.cloudOnly += group.files.filter { f in !ids.contains(f.id) && clouds[f.size]?.contains { KnownCopies.sameTime($0, Int(f.modified.timeIntervalSince1970), exact: true) } == true }.count
             result.groups.append(ComparedGroup(group: group, status: status, found: found))
         }
         return result
@@ -133,7 +148,7 @@ public enum CardCleaner {
         var result = CleanResult()
         let root = cardRoot.canonical.path + "/"
         // Copies made by another program may not have their names on the drive yet.
-        do { try FileIO.settle(Set(pairs.flatMap { [$0.copy] + ($0.secondCopy.map { [$0] } ?? []) }.map { $0.deletingLastPathComponent().path })) } catch {
+        do { try FileIO.settle(Set(pairs.flatMap { $0.copies.map(\.url) }.map { $0.deletingLastPathComponent().path })) } catch {
             result.kept = pairs.map { FileFailure(path: $0.source.relativePath, reason: describe(error)) }
             return result
         }
@@ -145,13 +160,14 @@ public enum CardCleaner {
             guard let copy = FileStamp(pair.copy), copy == pair.copyStamp else { keep("copy changed or missing"); continue }
             guard (source.device, source.inode) != (copy.device, copy.inode) else { keep("same file"); continue }
             if requireOtherVolume, source.device == copy.device { keep("copy is on the same volume"); continue }
-            if let second = pair.second {
-                guard let now = FileStamp(second.url), now == second.stamp else { keep(FileFailure.second + "copy changed or missing"); continue }
-                guard (source.device, source.inode) != (now.device, now.inode), !requireOtherVolume || source.device != now.device else { keep(FileFailure.second + "copy is on the same volume"); continue }
+            var problem: String?
+            for backup in pair.backups where problem == nil {
+                guard let now = FileStamp(backup.url), now == backup.stamp else { problem = "copy changed or missing"; continue }
+                if (source.device, source.inode) == (now.device, now.inode) || requireOtherVolume && source.device == now.device { problem = "copy is on the same volume" }
             }
+            if let problem { keep(FileFailure.backup + problem); continue }
             // Something touched a copy without changing its time. Only its contents can tell now.
-            let touched = [(pair.copy, pair.copyStamp)] + (pair.second.map { [($0.url, $0.stamp)] } ?? [])
-            let doubtful = touched.filter { FileStamp($0.0)?.changed != $0.1.changed }.map(\.0)
+            let doubtful = pair.copies.filter { FileStamp($0.url)?.changed != $0.stamp.changed }.map(\.url)
             if !doubtful.isEmpty {
                 guard let again = try? CopyEngine().compare(pair.source, doubtful, cancel), !again.copies.contains(where: { $0 == nil }) else { keep("copy changed or missing"); continue }
             }

@@ -54,7 +54,7 @@ import Testing
         try s.put("DCIM/a.jpg", "AAAA"); let copy = try s.put("a.jpg", "AAAA", in: s.target)
         try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
         try FileManager.default.linkItem(at: copy, to: other.appendingPathComponent("a.jpg"))
-        #expect(try CardCleaner.compare(CardScanner.scan(s.card), with: [s.target], second: other, cancel: CancelToken()) { _ in }.removable.isEmpty)
+        #expect(try CardCleaner.compare(CardScanner.scan(s.card), with: [s.target], backups: [other], cancel: CancelToken()) { _ in }.removable.isEmpty)
     }
 
     @Test func manyPicturesOfOneNameStayFast() throws {
@@ -84,14 +84,14 @@ import Testing
     private func config(_ p: [Profile]) -> SharedConfig { SharedConfig(settings: AppSettings(), profiles: p, home: "/h/a") }
 
     @Test func aSharedFileCannotQuietlyLeaveThingsOut() {
-        var a = Profile(name: "A"); a.basePath = "/Volumes/X/A"; a.secondPath = "/Volumes/Y/A"
+        var a = Profile(name: "A"); a.basePath = "/Volumes/X/A"; a.backups = [BackupPlace(path: "/Volumes/Y/A")]
         var b = a; b.excludedExtensions = ["arw"]
         #expect(SharedConfig.risks(from: config([a]), to: config([b])) == [.leavesOut(template: "A", types: "arw")])
         b = a; b.categories = [.photo]
         #expect(!SharedConfig.risks(from: config([a]), to: config([b])).isEmpty)
         // The same name with a new identifier.
-        b = a; b.id = UUID(); b.secondPath = ""
-        #expect(SharedConfig.risks(from: config([a]), to: config([b])) == [.noSecondCopy(template: "A")])
+        b = a; b.id = UUID(); b.backups = []
+        #expect(SharedConfig.risks(from: config([a]), to: config([b])) == [.noBackup(template: "A", path: "/Volumes/Y/A")])
         b = a; b.basePath = "/Volumes/Z"; b.deleteAfterCopy = true
         #expect(SharedConfig.risks(from: config([a]), to: config([b])).first == .deletes(template: "A"))
     }

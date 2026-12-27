@@ -1,7 +1,10 @@
 import CryptoKit
 import Foundation
 
-public enum FileIOError: Error { case posix(Int32, String), changedWhileReading, mismatch }
+public enum FileIOError: Error { case posix(Int32, String), changedWhileReading, mismatch, wrongSource }
+
+/// How fast reading was, in bytes and seconds.
+typealias ReadTimer = (Int64, Double) -> Void
 
 enum FileIO {
     static let chunk = 4 << 20
@@ -9,13 +12,13 @@ enum FileIO {
     static func fail(_ path: String) -> FileIOError { .posix(errno, path) }
 
     /// Reads past the cache, so the drive itself is checked and not the memory.
-    static func hash(_ url: URL, cancel: CancelToken, progress: (Int64) -> Void = { _ in }) throws -> Data {
+    static func hash(_ url: URL, cancel: CancelToken, timer: ReadTimer? = nil, progress: (Int64) -> Void = { _ in }) throws -> Data {
         let fd = open(url.path, O_RDONLY | O_NOFOLLOW)
         guard fd >= 0 else { throw fail(url.path) }
         defer { close(fd) }
         dropCache(fd)
         _ = fcntl(fd, F_NOCACHE, 1)
-        return try stream(fd, path: url.path, cancel: cancel, progress: progress)
+        return try stream(fd, path: url.path, cancel: cancel, timer: timer, progress: progress)
     }
 
     /// F_NOCACHE still uses pages that another program left in memory. Writes them to the drive and forgets them.
@@ -35,7 +38,7 @@ enum FileIO {
 
     /// Reads once and writes to all of `partials`. Returns the hash of what was read. Never replaces a file.
     /// A drive that fails does not stop the others. Its error is returned in the same order.
-    static func copy(_ source: URL, to partials: [URL], cancel: CancelToken, progress: (Int64) -> Void) throws -> (hash: Data, errors: [Error?]) {
+    static func copy(_ source: URL, to partials: [URL], cancel: CancelToken, timer: ReadTimer? = nil, progress: (Int64) -> Void) throws -> (hash: Data, errors: [Error?]) {
         let input = open(source.path, O_RDONLY | O_NOFOLLOW)
         guard input >= 0 else { throw fail(source.path) }
         defer { close(input) }
@@ -61,7 +64,7 @@ enum FileIO {
             }
             if !errors.contains(where: { $0 == nil }), let first = errors.first ?? nil { throw first }
         }
-        let digest = try stream(input, path: source.path, cancel: cancel, progress: progress) { buffer in
+        let digest = try stream(input, path: source.path, cancel: cancel, timer: timer, progress: progress) { buffer in
             try onEach { output, path in
                 var offset = 0
                 while offset < buffer.count {
@@ -130,12 +133,13 @@ enum FileIO {
     }
 
     /// Reads the next part while the last one is hashed and handed to `body`, so the slowest drive never waits.
-    private static func stream(_ fd: Int32, path: String, cancel: CancelToken, progress: (Int64) -> Void, _ body: (UnsafeRawBufferPointer) throws -> Void = { _ in }) throws -> Data {
+    private static func stream(_ fd: Int32, path: String, cancel: CancelToken, timer: ReadTimer?, progress: (Int64) -> Void, _ body: (UnsafeRawBufferPointer) throws -> Void = { _ in }) throws -> Data {
         let buffers = [0, 1].map { _ in UnsafeMutableRawBufferPointer.allocate(byteCount: chunk, alignment: 16384) }
         defer { for b in buffers { b.deallocate() } }
         func fill(_ i: Int) -> Result<Int, Error> {
             while true {
-                let n = read(fd, buffers[i].baseAddress!, chunk)
+                let start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW), n = read(fd, buffers[i].baseAddress!, chunk)
+                if n > 0 { timer?(Int64(n), Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start) / 1e9) }
                 if n >= 0 { return .success(n) }
                 if errno != EINTR { return .failure(fail(path)) }
             }
@@ -178,6 +182,18 @@ enum FileIO {
     static func isDataless(_ url: URL) -> Bool {
         var s = stat()
         return lstat(url.path, &s) == 0 && (s.st_flags & 0x4000_0000) != 0
+    }
+
+    /// A network drive or a folder that a cloud service looks after. Reading there can be slow or cause a download.
+    static func isRemote(_ url: URL) -> Bool {
+        if isCloud(url) { return true }
+        var u = url
+        while !FileManager.default.fileExists(atPath: u.path), u.path != "/" { u.deleteLastPathComponent() }
+        return (try? u.resourceValues(forKeys: [.volumeIsLocalKey]).volumeIsLocal) == false
+    }
+    static func isCloud(_ url: URL) -> Bool {
+        let path = url.canonical.path
+        return path.contains("/Library/CloudStorage/") || path.contains("/Library/Mobile Documents/") || (try? url.resourceValues(forKeys: [.isUbiquitousItemKey]).isUbiquitousItem) == true
     }
 }
 

@@ -27,7 +27,7 @@ For maintainers. The goal: everybody gets an answer within a week, and the list 
 | Files are missing | "Unknown files", "Files of the camera, not copied", "already there", kinds and previews of the template | file type unknown, or left out by the template |
 | Skipped wrongly | "skip known", "already there" | copies elsewhere count, or the twin of the file is really there |
 | Wrong date folder | "Dates", UTC, placeholders of the folders | clock of the camera, import date instead of recording date, date from the file system |
-| Second copy fails | "Second copy", problems of the last runs | connection lost, no rights, drive full or read-only |
+| Backup fails | "Backup 1", problems of the last runs that start with "backup:" | connection lost, no rights, drive full or read-only |
 | Slow | MB/s of the last runs, format and kind of the drives, "compare" | reader, network, comparing reads everything twice |
 | Update does not work | "Installed in", "updates" | app is not in Applications, build without updates |
 
@@ -82,7 +82,7 @@ Adapt them. Answer in the language of the author, start with what is known, and 
 > Danke für die genaue Meldung. Ich kann es nachstellen: *Ursache in einem Satz*. Deine Dateien auf der Karte sind nicht betroffen. Ich melde mich hier, sobald es behoben ist.
 
 **Lost files**
-> I am sorry, that is the worst thing that can happen here. Please do not use the card any more and do not format it. Leave Rawkive's folders as they are, too. Then please tell me: Was "Delete originals" switched on? What exactly did the result say? Is anything in the second copy? If the recordings matter, recovery software can often still find them as long as nothing new is written to the card.
+> I am sorry, that is the worst thing that can happen here. Please do not use the card any more and do not format it. Leave Rawkive's folders as they are, too. Then please tell me: Was "Delete originals" switched on? What exactly did the result say? Is anything in a backup? If the recordings matter, recovery software can often still find them as long as nothing new is written to the card.
 
 > Das tut mir leid, das ist das Schlimmste, was hier passieren kann. Bitte benutze die Karte nicht weiter und formatiere sie nicht. Lass auch die Ordner von Rawkive so, wie sie sind. Schreib mir dann bitte: War „Originale löschen“ eingeschaltet? Was genau stand im Ergebnis? Liegt etwas in der zweiten Kopie? Sind die Aufnahmen wichtig, findet Rettungssoftware sie oft noch, solange nichts Neues auf die Karte geschrieben wird.
 
