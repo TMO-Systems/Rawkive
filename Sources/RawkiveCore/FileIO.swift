@@ -180,6 +180,9 @@ enum FileIO {
 
     /// True for cloud files whose contents are not on this Mac.
     static func isDataless(_ url: URL) -> Bool {
+        #if DEBUG
+        if PretendedClouds.shared.contains(url) { return true }
+        #endif
         var s = stat()
         return lstat(url.path, &s) == 0 && (s.st_flags & 0x4000_0000) != 0
     }
@@ -196,6 +199,18 @@ enum FileIO {
         return path.contains("/Library/CloudStorage/") || path.contains("/Library/Mobile Documents/") || (try? url.resourceValues(forKeys: [.isUbiquitousItemKey]).isUbiquitousItem) == true
     }
 }
+
+#if DEBUG
+/// Only macOS can make a real cloud file. Tests name the files that count as one.
+final class PretendedClouds: @unchecked Sendable {
+    static let shared = PretendedClouds()
+    private let lock = NSLock()
+    private var paths = Set<String>()
+    func add(_ url: URL) { lock.withLock { _ = paths.insert(url.canonical.path) } }
+    func remove(_ url: URL) { lock.withLock { _ = paths.remove(url.canonical.path) } }
+    func contains(_ url: URL) -> Bool { lock.withLock { !paths.isEmpty && paths.contains(url.canonical.path) } }
+}
+#endif
 
 extension URL {
     /// The true path without symbolic links. Parts that do not exist yet are kept as they are.

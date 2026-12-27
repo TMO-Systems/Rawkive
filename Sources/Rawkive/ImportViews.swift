@@ -327,6 +327,10 @@ struct ReadyView: View {
                     else if session.job.deleteAfterCopy { DeleteHint(session: session) }
                 }.padding(.vertical, 8).frame(minHeight: 48).disabled(session.volume.readOnly)
                 Line()
+                if session.asksAboutCloud {
+                    CloudToggle(session: session).padding(.vertical, 8).frame(minHeight: 48)
+                    Line()
+                }
                 Toggle(L("Eject the card", "Karte auswerfen"), isOn: $session.job.ejectAfterCopy).frame(minHeight: 48)
                 Line()
             }.frame(maxWidth: 340)
@@ -394,11 +398,28 @@ struct DeleteHint: View {
         VStack(alignment: .leading, spacing: 6) {
             if session.leavesOut { Hint(L("The originals stay this time, because a backup is left out.", "Die Originale bleiben diesmal, weil ein Backup ausgelassen wird.")) }
             else {
-                Hint(session.active.backups.isEmpty ? L("Only with a verified copy. This cannot be undone.", "Nur mit geprüfter Kopie. Das ist endgültig.") : L("Only if the main copy and every backup are verified. This cannot be undone.", "Nur wenn Hauptort und alle Backups geprüft sind. Das ist endgültig."))
-                if session.inCloud > 0 { Hint(cloudKeeps(session.inCloud)) }
+                Hint(session.job.deleteInCloud ? L("Only with a verified copy, or one that is only in the cloud. This cannot be undone.", "Nur mit geprüfter Kopie oder einer, die nur in der Cloud liegt. Das ist endgültig.")
+                     : session.active.backups.isEmpty ? L("Only with a verified copy. This cannot be undone.", "Nur mit geprüfter Kopie. Das ist endgültig.") : L("Only if the main copy and every backup are verified. This cannot be undone.", "Nur wenn Hauptort und alle Backups geprüft sind. Das ist endgültig."))
+                if session.inCloud > 0, !session.job.deleteInCloud { Hint(cloudKeeps(session.inCloud)) }
                 if session.mainInCloud { Hint(L("The main place is in the cloud. Rawkive checks the copy on this Mac, not whether it is uploaded yet.", "Der Hauptort liegt in der Cloud. Rawkive prüft die Kopie auf diesem Mac, nicht ob sie schon hochgeladen ist.")) }
             }
         }.fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Lets originals go although nobody can check their copies. For this import, or saved in the template.
+struct CloudToggle: View {
+    @Bindable var session: CardSession
+    var body: some View {
+        Toggle(isOn: $session.job.deleteInCloud) {
+            Text(cloudChoice)
+            if session.job.deleteInCloud {
+                VStack(alignment: .leading, spacing: 6) {
+                    if session.inCloud > 0 { Hint(cloudGoes(session.inCloud)) }
+                    Hint(cloudRule)
+                }.fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }
 
@@ -623,7 +644,11 @@ struct AfterNotes: View {
             Notice(text: L("No backup on \(names) yet. Connect the drive and insert this card again, and Rawkive adds what is missing.", "Auf \(german) fehlt das Backup noch. Schließ das Laufwerk an und steck diese Karte wieder ein, dann holt Rawkive es nach."), icon: "externaldrive.fill")
         }
         if let note = session.sourceNote(result) { Notice(text: note, icon: "arrow.triangle.2.circlepath") }
-        if result.cloudOnly > 0 { Notice(text: cloudKeeps(result.cloudOnly), icon: "icloud") }
+        if result.cloudOnly > 0 { Notice(text: cloudKeeps(result.cloudOnly, allowed: session.job.deleteInCloud), icon: "icloud") }
+        if session.deletion != nil, session.deletedUnread > 0 {
+            let n = session.deletedUnread
+            Notice(text: L("\(files(n)) deleted whose copy is only in the cloud. As you chose, that copy was not checked.", n == 1 ? "1 Original wurde gelöscht, dessen Kopie nur in der Cloud liegt. Die Kopie wurde nicht geprüft, wie von dir gewählt." : "\(n) Originale wurden gelöscht, deren Kopie nur in der Cloud liegt. Die Kopien wurden nicht geprüft, wie von dir gewählt."), icon: "icloud")
+        }
     }
 }
 

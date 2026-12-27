@@ -260,6 +260,7 @@ extension SharedConfig.Risk {
         return switch self {
         case .destination(let t, let path): L("“\(short(t))” copies to \(path)", "„\(short(t))“ kopiert nach \(path)")
         case .backup(let t, let path): L("“\(short(t))” makes a backup in \(path)", "„\(short(t))“ legt ein Backup nach \(path)")
+        case .deletesInCloud(let t): L("“\(short(t))” deletes originals even if their copy is only in the cloud", "„\(short(t))“ löscht Originale auch, wenn die Kopie nur in der Cloud liegt")
         case .deletes(let t): L("“\(short(t))” deletes originals after copying", "„\(short(t))“ löscht Originale nach dem Kopieren")
         case .starts(let t): L("“\(short(t))” starts right away", "„\(short(t))“ startet sofort")
         case .unchecked(let t): L("“\(short(t))” no longer checks copies", "„\(short(t))“ prüft Kopien nicht mehr")

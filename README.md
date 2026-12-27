@@ -40,7 +40,7 @@
 - Any number of backup places, each checked as well. The main place comes first, then you can take the card out.
 - Reads for backups from the card or from the main place, whichever is faster, and goes on with the other one if a drive fails.
 - Remembers the checksums. A card is recognized even if its copies were renamed or are only in the cloud. Rawkive never downloads anything by itself.
-- Deletes originals only if you want it, and only with verified copies on another drive. Off by default.
+- Deletes originals only if you want it, and only with verified copies on another drive. Off by default. Copies that are only in the cloud count only if you allow it.
 - Compares a card with folders of your choice by content, so renamed files are found too.
 
 **Your order**
@@ -105,7 +105,7 @@ You can add more extensions in the settings. The full list is in [FileTypes.swif
 It has to show up as a drive in Finder. If it does not, use a card reader.
 
 **My recordings have the same names again after I formatted the card. Are they skipped?**
-No. Size, time and samples of the contents all have to match. For files that are only in the cloud, the contents cannot be compared. Rawkive says so and never deletes their originals.
+No. Size, time and samples of the contents all have to match. For files that are only in the cloud, the contents cannot be compared. Rawkive says so and keeps their originals, unless you allow deleting them in the template or for one import.
 
 **What happens to files Rawkive does not know?**
 They stay on the card and are never deleted. Rawkive tells you how many there are. It says nothing about small files that cameras make for themselves, such as DAT, BIN, LOG or TXT.

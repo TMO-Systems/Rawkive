@@ -13,7 +13,7 @@ First public version. Please start with a card whose recordings you have already
 - Remembers checksums, so a card is recognized even if its copies were renamed or are only in the cloud
 - Folders as a tree with placeholders, own places per file type, device or card, renaming
 - Skips what is already there, by size, time and samples of the contents
-- Optionally deletes originals, but only with verified copies
+- Optionally deletes originals, but only with verified copies. If you allow it, copies that are only in the cloud count as well
 - Several cards one after the other
 - Opens the finished project in DaVinci Resolve or Lightroom Classic, with photos and videos in the same order as your folders
 - Small window at the top of the screen, runs in the background if you like

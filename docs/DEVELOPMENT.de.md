@@ -59,7 +59,7 @@ Das passiert bei einem Import:
 - Eine Kopie entsteht unter einem versteckten Namen und bekommt ihren richtigen erst nach dem Vergleich. Ein vergebener Name wird nie ersetzt.
 - Das Zurücklesen umgeht den Zwischenspeicher, geprüft wird also das Laufwerk selbst.
 - Für jede Kopie zählt die Prüfsumme vom ersten Lesen der Karte. Auch ein Backup, das vom Hauptort kommt, wird damit verglichen.
-- Eine Prüfsumme aus einem früheren Import sagt nur, dass eine Datei schon kopiert wurde. Sie erlaubt nie das Löschen.
+- Eine Prüfsumme aus einem früheren Import sagt nur, dass eine Datei schon kopiert wurde. Allein erlaubt sie nie das Löschen. Nur mit `deleteInCloud` lässt `CloudTrust` sie für eine Kopie in der Cloud gelten.
 - `CardCleaner` löscht nur mit einem `VerifiedPair`. Das ist der Beweis, dass Original und Kopien denselben Inhalt hatten. Direkt vor dem Löschen prüft er, dass sich seitdem nichts geändert hat.
 - Jeder Fehler steht im Ergebnis. Ein Import mit Fehlern löscht nie etwas.
 

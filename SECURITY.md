@@ -10,7 +10,7 @@ Only the latest version gets fixes. Rawkive is a spare-time project, so there is
 
 ## What to expect from Rawkive
 
-- It deletes a file from a card only after reading the card and every copy completely and comparing them.
+- It deletes a file from a card only after reading the card and every copy completely and comparing them. The one exception has to be switched on: copies that are only in the cloud are then accepted without reading them. The card is compared with the checksum from the import, or by name, size and time if there is none.
 - It never replaces an existing file.
 - It connects to GitHub to look for updates and to nothing else. Updates and the list of updates are signed.
 - It is not notarized by Apple yet. Download it only from the Releases page of this repository.

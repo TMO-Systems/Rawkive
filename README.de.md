@@ -40,7 +40,7 @@
 - Beliebig viele Backup-Orte, jeder wird genauso geprüft. Erst kommt der Hauptort, danach kannst du die Karte herausnehmen.
 - Liest für Backups von der Karte oder vom Hauptort, je nachdem, was schneller ist. Fällt ein Laufwerk aus, geht es mit dem anderen weiter.
 - Merkt sich die Prüfsummen. So wird eine Karte auch erkannt, wenn die Kopien umbenannt wurden oder nur in der Cloud liegen. Rawkive lädt nie von selbst etwas herunter.
-- Löscht Originale nur, wenn du es willst, und nur mit geprüften Kopien auf einem anderen Laufwerk. Ab Werk aus.
+- Löscht Originale nur, wenn du es willst, und nur mit geprüften Kopien auf einem anderen Laufwerk. Ab Werk aus. Kopien, die nur in der Cloud liegen, zählen nur, wenn du es erlaubst.
 - Vergleicht eine Karte mit beliebigen Ordnern anhand des Inhalts und findet auch umbenannte Dateien.
 
 **Deine Ordnung**
@@ -105,7 +105,7 @@ Weitere Endungen ergänzt du in den Einstellungen. Die ganze Liste steht in [Fil
 Sie muss im Finder als Laufwerk erscheinen. Tut sie das nicht, nimm einen Kartenleser.
 
 **Nach dem Formatieren heißen meine Aufnahmen wieder gleich. Werden sie übersprungen?**
-Nein. Größe, Zeit und Stichproben vom Inhalt müssen übereinstimmen. Liegt eine Datei nur in der Cloud, lässt sich ihr Inhalt nicht vergleichen. Rawkive sagt das dazu und löscht ihr Original nie.
+Nein. Größe, Zeit und Stichproben vom Inhalt müssen übereinstimmen. Liegt eine Datei nur in der Cloud, lässt sich ihr Inhalt nicht vergleichen. Rawkive sagt das dazu und behält ihr Original, außer du erlaubst das Löschen in der Vorlage oder für einen einzelnen Import.
 
 **Was passiert mit Dateien, die Rawkive nicht kennt?**
 Sie bleiben auf der Karte und werden nie gelöscht. Rawkive zeigt dir, wie viele es sind. Kleine Dateien, die Kameras für sich selbst anlegen, etwa DAT, BIN, LOG oder TXT, erwähnt es nicht.

@@ -284,3 +284,112 @@ final class SmallDrive {
         #expect(r.copied == 1 && r.fingerprints.isEmpty)
     }
 }
+
+/// Originals whose copy is only in the cloud.
+@Suite struct CloudCopies {
+    /// A card that was imported, and whose copies were then moved to the cloud.
+    private final class Setup {
+        let s: Sandbox
+        var p: Profile, first = CopyResult()
+        private var pretended: [URL] = []
+        init(_ names: [String] = ["a.jpg", "b.jpg"], backup: Bool = false) throws {
+            s = try Sandbox(); p = s.profile()
+            if backup { p.backups = [BackupPlace(path: s.base.appendingPathComponent("b1").path)] }
+            for n in names { try date(s.put("DCIM/\(n)", "content \(n)")) }
+            first = try run(trust: false).result
+        }
+        deinit { pretended.forEach(PretendedClouds.shared.remove) }
+        func date(_ u: URL) throws { try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)], ofItemAtPath: u.path) }
+        func copy(_ n: String) -> URL { s.target.appendingPathComponent("Projekt/Fotos/\(n)") }
+        func free(_ n: String) { let u = copy(n); PretendedClouds.shared.add(u); pretended.append(u) }
+        func load(_ n: String) { PretendedClouds.shared.remove(copy(n)) }
+        var book: FingerprintBook { FingerprintBook(first.fingerprints) }
+        func run(trust: Bool, book: FingerprintBook = FingerprintBook(), ledger: [String: [String]] = [:]) throws -> (result: CopyResult, pairs: [VerifiedPair]) {
+            let c = try CardScanner.scan(s.card), plan = try s.plan(p)
+            let found = try Dictionary(uniqueKeysWithValues: KnownCopies.roots(c, p, cardID: "C").map { ($0.path, try KnownCopies.search($0, for: c.files, card: s.card, book: book, cancel: CancelToken())) })
+            func known(_ b: BackupPlace?) throws -> [String: String] { try KnownCopies.skipped(c, p, cardID: "C", in: b, ledger: ledger, found: found) }
+            let r = CopyEngine().run(plan, known: try known(nil), backups: try p.backups.map(known), verifyKnown: true, trust: trust ? CloudTrust(c.files, book: book, ledger: ledger) : nil, cancel: CancelToken()) { _ in }
+            return (r, CardCleaner.removable(after: r, plan: plan))
+        }
+        func delete(_ pairs: [VerifiedPair]) -> CleanResult { CardCleaner.delete(pairs, cardRoot: s.card, requireOtherVolume: false) }
+        var left: [String] { ((try? FileManager.default.contentsOfDirectory(atPath: s.card.appendingPathComponent("DCIM").path)) ?? []).sorted() }
+    }
+
+    @Test func originalsStayUnlessTheUserWantsOtherwise() throws {
+        let t = try Setup(); t.free("a.jpg")
+        let no = try t.run(trust: false, book: t.book)
+        #expect(no.result.cloudOnly == 1 && no.result.accepted.isEmpty && no.pairs.map(\.source.name) == ["b.jpg"])
+        let yes = try t.run(trust: true, book: t.book)
+        #expect(yes.result.cloudOnly == 0 && yes.result.copied == 0 && yes.pairs.count == 2)
+        #expect(yes.result.accepted.map(\.source.name) == ["a.jpg"] && yes.result.verified.map(\.source.name) == ["b.jpg"], "An unread copy never counts as verified")
+        #expect(yes.result.fingerprints.count == 1, "Nothing new was learned about the copy")
+        let d = t.delete(yes.pairs)
+        #expect(d.deleted == 2 && d.kept.isEmpty && t.left.isEmpty)
+    }
+
+    @Test func theChecksumOfTheImportDecides() throws {
+        let t = try Setup(); t.free("a.jpg"); t.free("b.jpg")
+        // Same name, size and time, but another picture.
+        try t.date(t.s.put("DCIM/a.jpg", "CONTENT a.jpg"))
+        let r = try t.run(trust: true, book: t.book)
+        #expect(r.pairs.map(\.source.name) == ["b.jpg"] && r.result.cloudOnly == 1)
+        // Renamed by hand, but still the same file.
+        let new = t.copy("Braut.jpg")
+        t.load("b.jpg"); try FileManager.default.moveItem(at: t.copy("b.jpg"), to: new); t.free("Braut.jpg")
+        #expect(try t.run(trust: true, book: t.book).pairs.map(\.source.name) == ["b.jpg"])
+    }
+
+    @Test func withoutAChecksumTheNameHasToMatch() throws {
+        let t = try Setup(["a.jpg"]); t.free("a.jpg")
+        #expect(try t.run(trust: true).pairs.count == 1)
+        t.load("a.jpg"); try FileManager.default.moveItem(at: t.copy("a.jpg"), to: t.copy("x.jpg")); t.free("x.jpg")
+        let guess = try t.run(trust: true)
+        #expect(guess.pairs.isEmpty && guess.result.cloudOnly == 1, "Alike from outside is not enough")
+        let key = try #require(CardScanner.scan(t.s.card).files.first).ledgerKey
+        #expect(try t.run(trust: true, ledger: [key: [t.copy("x.jpg").path]]).pairs.count == 1, "Rawkive gave it that name")
+        // A second file that looks the same: nobody knows which of them the copy is.
+        try t.date(t.s.put("DCIM/101/a.jpg", "CONTENT a.jpg"))
+        #expect(try t.run(trust: true, ledger: [key: [t.copy("x.jpg").path]]).pairs.allSatisfy { !$0.isUnread })
+    }
+
+    @Test func everyPlaceStillCounts() throws {
+        let t = try Setup(backup: true); t.free("a.jpg"); t.free("b.jpg")
+        let backup = t.p.backups[0].url.appendingPathComponent("Projekt/Fotos/a.jpg")
+        #expect(try t.run(trust: true, book: t.book).pairs.count == 2)
+        // The backup is on this Mac, so it is compared, and what is broken is made again.
+        try "BROKEN! a.jpg".prefix(13).write(to: backup, atomically: false, encoding: .utf8); try t.date(backup)
+        let r = try t.run(trust: true, book: t.book)
+        #expect(r.result.isComplete && r.result.copied == 1 && r.pairs.count == 2)
+        #expect(r.pairs.allSatisfy { p in p.backupCopies.allSatisfy { (try? Data(contentsOf: $0)) == (try? Data(contentsOf: p.source.url)) } })
+    }
+
+    @Test func whatChangesBeforeDeletingIsKept() throws {
+        let t = try Setup(["a.jpg", "b.jpg", "c.jpg"]); for n in ["a.jpg", "b.jpg", "c.jpg"] { t.free(n) }
+        let pairs = try t.run(trust: true, book: t.book).pairs
+        #expect(pairs.count == 3)
+        // Downloaded meanwhile: now it can be compared, and one of them is broken.
+        t.load("a.jpg"); t.load("b.jpg")
+        let h = try FileHandle(forWritingTo: t.copy("b.jpg")); try h.write(contentsOf: Data("X".utf8)); try h.close(); try t.date(t.copy("b.jpg"))
+        try FileManager.default.removeItem(at: t.copy("c.jpg"))
+        let d = t.delete(pairs)
+        #expect(d.deleted == 1 && d.kept.count == 2 && t.left == ["b.jpg", "c.jpg"])
+    }
+
+    @Test func comparingOffersTheSameChoice() throws {
+        let t = try Setup(); t.free("a.jpg")
+        let r = try CardCleaner.compare(CardScanner.scan(t.s.card), with: [t.s.target], book: t.book, cancel: CancelToken()) { _ in }
+        #expect(r.cloudOnly == 1 && r.removable.map(\.source.name) == ["b.jpg"] && r.removable(cloud: false).count == 1)
+        #expect(r.removable(cloud: true).map(\.source.name).sorted() == ["a.jpg", "b.jpg"] && r.groups.flatMap(\.found).allSatisfy { !$0.isUnread })
+        #expect(t.delete(r.removable(cloud: true)).deleted == 2 && t.left.isEmpty)
+    }
+
+    @Test func theChoiceIsOffAndCannotArriveUnnoticed() throws {
+        var a = Profile(name: "A"), b = a
+        #expect(!a.deleteInCloud)
+        b.deleteInCloud = true
+        #expect(try JSONDecoder().decode(Profile.self, from: JSONEncoder().encode(b)).deleteInCloud)
+        a.deleteAfterCopy = true; b.deleteAfterCopy = true
+        func config(_ p: Profile) throws -> SharedConfig { SharedConfig(settings: AppSettings(), profiles: [p]) }
+        #expect(try SharedConfig.risks(from: config(a), to: config(b)) == [.deletesInCloud(template: "A")] && SharedConfig.risks(from: config(b), to: config(a)).isEmpty)
+    }
+}

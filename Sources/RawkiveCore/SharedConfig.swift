@@ -80,7 +80,7 @@ public struct SharedConfig: Codable, Equatable, Sendable {
 
     /// Changes that decide about the safety of recordings. A shared file must not make them unnoticed.
     public enum Risk: Equatable, Sendable {
-        case destination(template: String, path: String), backup(template: String, path: String), deletes(template: String), starts(template: String), unchecked(template: String), noBackup(template: String, path: String), leavesOut(template: String, types: String), copiesRightAway
+        case destination(template: String, path: String), backup(template: String, path: String), deletes(template: String), deletesInCloud(template: String), starts(template: String), unchecked(template: String), noBackup(template: String, path: String), leavesOut(template: String, types: String), copiesRightAway
     }
 
     public static func risks(from mine: SharedConfig, to new: SharedConfig) -> [Risk] {
@@ -93,6 +93,7 @@ public struct SharedConfig: Codable, Equatable, Sendable {
             var seen = known
             for path in p.destinations where seen.insert(path).inserted { result.append(p.backups.contains { $0.path == path } ? .backup(template: p.name, path: path) : .destination(template: p.name, path: path)) }
             if p.deleteAfterCopy, old?.deleteAfterCopy != true { result.append(.deletes(template: p.name)) }
+            if p.deleteInCloud, old?.deleteInCloud != true { result.append(.deletesInCloud(template: p.name)) }
             if p.startImmediately, old?.startImmediately != true { result.append(.starts(template: p.name)) }
             if !p.verifyCopies, old?.verifyCopies != false { result.append(.unchecked(template: p.name)) }
             var kept = Set(p.backups.map(\.path))
@@ -104,7 +105,7 @@ public struct SharedConfig: Codable, Equatable, Sendable {
         }
         if new.settings.insertAction == .copy, mine.settings.insertAction != .copy { result.append(.copiesRightAway) }
         // What deletes comes first.
-        func weight(_ r: Risk) -> Int { switch r { case .deletes: 0; case .unchecked, .noBackup, .leavesOut: 1; default: 2 } }
+        func weight(_ r: Risk) -> Int { switch r { case .deletes, .deletesInCloud: 0; case .unchecked, .noBackup, .leavesOut: 1; default: 2 } }
         return result.enumerated().sorted { (weight($0.element), $0.offset) < (weight($1.element), $1.offset) }.map(\.element)
     }
 

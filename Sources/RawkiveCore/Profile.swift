@@ -127,6 +127,8 @@ public struct Profile: Codable, Hashable, Identifiable, Sendable {
     public var renameEnabled = false
     public var renamePattern = "{date}_{time}_{name}"
     public var deleteAfterCopy = false
+    /// Originals also go if their copy is only in the cloud, where nobody can check it without a download.
+    public var deleteInCloud = false
     public var ejectAfterCopy = true
     /// Reads every copy back and compares it. Deleting always does that.
     public var verifyCopies = true
@@ -140,7 +142,7 @@ public struct Profile: Codable, Hashable, Identifiable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case id, name, autoDevices, mode, basePath, categoryPaths, rules, cardPaths, folders
-        case categories, excludedExtensions, skipKnown, skipAnywhere, renameEnabled, renamePattern, deleteAfterCopy, ejectAfterCopy
+        case categories, excludedExtensions, skipKnown, skipAnywhere, renameEnabled, renamePattern, deleteAfterCopy, deleteInCloud, ejectAfterCopy
         case places, verifyCopies, startImmediately, skipPreviews, backups, backupOrder, openIn
     }
     /// Up to 0.20 there was one second copy.
@@ -158,7 +160,7 @@ public struct Profile: Codable, Hashable, Identifiable, Sendable {
         categories = try get(.categories, categories); excludedExtensions = try get(.excludedExtensions, excludedExtensions)
         skipKnown = try get(.skipKnown, skipKnown); renameEnabled = try get(.renameEnabled, renameEnabled)
         renamePattern = try get(.renamePattern, renamePattern)
-        deleteAfterCopy = try get(.deleteAfterCopy, deleteAfterCopy); ejectAfterCopy = try get(.ejectAfterCopy, ejectAfterCopy)
+        deleteAfterCopy = try get(.deleteAfterCopy, deleteAfterCopy); deleteInCloud = try get(.deleteInCloud, deleteInCloud); ejectAfterCopy = try get(.ejectAfterCopy, ejectAfterCopy)
         places = try get(.places, places); skipAnywhere = try get(.skipAnywhere, skipAnywhere)
         verifyCopies = try get(.verifyCopies, verifyCopies); startImmediately = try get(.startImmediately, startImmediately)
         skipPreviews = try get(.skipPreviews, skipPreviews); backupOrder = try get(.backupOrder, backupOrder)

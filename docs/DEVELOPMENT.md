@@ -59,7 +59,7 @@ What happens during an import:
 - A copy is written under a hidden name and gets its real one only after the comparison. A name that is taken is never replaced.
 - Reading back bypasses the memory cache, so the drive itself is checked.
 - The checksum from the first reading of the card counts for every copy. A backup made from the main place is compared with it, too.
-- A checksum from an earlier import only tells that a file was copied. It never allows deleting.
+- A checksum from an earlier import only tells that a file was copied. It never allows deleting on its own. Only with `deleteInCloud`, `CloudTrust` accepts it for a copy that is in the cloud.
 - `CardCleaner` deletes only with a `VerifiedPair`. That is the proof that original and copies had the same contents. Right before deleting, it checks that nothing has changed since.
 - Every error ends up in the result. An import with errors never deletes anything.
 

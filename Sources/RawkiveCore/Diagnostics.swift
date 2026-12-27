@@ -67,7 +67,7 @@ public struct Diagnostics: Sendable {
         if !unknown.isEmpty { out.append("  Unknown files: " + list(unknown)) }
         if !c.ignored.isEmpty { out.append("  Files of the camera, not copied: " + list(c.ignored)) }
         if !c.groups.isEmpty { out.append("  Dates: " + dates(c.groups)) }
-        out.append("  Template: \(p.mode.rawValue), places: \(p.places.count), folders: \(p.folders.flat().count) with \(tokens(p)), rename: \(yes(p.renameEnabled)), skip known: \(p.skipKnown ? (p.skipAnywhere ? "anywhere" : "location") : "no"), compare: \(yes(p.verifyCopies)), backups: \(p.backups.count)\(p.backups.isEmpty ? "" : ", order: " + p.backupOrder.rawValue), delete: \(yes(p.deleteAfterCopy)), eject: \(yes(p.ejectAfterCopy))")
+        out.append("  Template: \(p.mode.rawValue), places: \(p.places.count), folders: \(p.folders.flat().count) with \(tokens(p)), rename: \(yes(p.renameEnabled)), skip known: \(p.skipKnown ? (p.skipAnywhere ? "anywhere" : "location") : "no"), compare: \(yes(p.verifyCopies)), backups: \(p.backups.count)\(p.backups.isEmpty ? "" : ", order: " + p.backupOrder.rawValue), delete: \(yes(p.deleteAfterCopy))\(p.deleteAfterCopy && p.deleteInCloud ? ", also with copies in the cloud" : ""), eject: \(yes(p.ejectAfterCopy))")
         for (name, path) in [("Target", p.basePath)] + p.backups.enumerated().map({ ("Backup \($0.offset + 1), like the \($0.element.layout.rawValue)", $0.element.path) }) {
             if !path.isEmpty { out.append("  \(name): \(Drive(URL(fileURLWithPath: path))?.text ?? "not connected")") }
             else if name == "Target" { out.append("  Target: none") }

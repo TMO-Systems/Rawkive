@@ -66,13 +66,13 @@ struct TidyView: View {
                 Button(L("Compare", "Abgleichen")) { Task { await session.compare(with: model.settings.compareFolders); if let c = session.comparison { filter = first(c) } } }
                     .buttonStyle(MainButton()).disabled(model.settings.compareFolders.isEmpty)
                 Spacer()
-                if let pairs = session.comparison?.removable, !pairs.isEmpty {
-                    Button(L("Delete Saved Files (\(pairs.count))…", "Gesicherte Dateien löschen (\(pairs.count)) …"), role: .destructive) { confirming = true }
+                if let pairs = session.comparison?.removable(cloud: session.job.deleteInCloud), !pairs.isEmpty {
+                    Button(pairs.contains(where: \.isUnread) ? L("Delete Files (\(pairs.count))…", "Dateien löschen (\(pairs.count)) …") : L("Delete Saved Files (\(pairs.count))…", "Gesicherte Dateien löschen (\(pairs.count)) …"), role: .destructive) { confirming = true }
                         .buttonStyle(SideButton()).disabled(session.volume.readOnly)
                         .confirmationDialog(L("Delete \(files(pairs.count)) from “\(session.volume.name)”?", "\(files(pairs.count)) von „\(session.volume.name)“ löschen?"), isPresented: $confirming) {
-                            Button(L("Delete for Good", "Endgültig löschen"), role: .destructive) { Task { await session.deleteCompared() } }
+                            Button(L("Delete for Good", "Endgültig löschen"), role: .destructive) { Task { await session.deleteCompared(cloud: session.job.deleteInCloud) } }
                         } message: {
-                            Text((pairs.contains { $0.backupCopies.count < session.job.backups.count } ? L("The template wants backups, but only one copy was looked for. ", "Die Vorlage will Backups, gesucht wurde aber nur eine Kopie. ") : "") + L("\(bytes(pairs.reduce(0) { $0 + $1.source.size })). Identical copies are in: \(places(pairs)). This cannot be undone.", "\(bytes(pairs.reduce(0) { $0 + $1.source.size })). Identische Kopien liegen in: \(places(pairs)). Das lässt sich nicht rückgängig machen."))
+                            Text((pairs.contains { $0.backupCopies.count < session.job.backups.count } ? L("The template wants backups, but only one copy was looked for. ", "Die Vorlage will Backups, gesucht wurde aber nur eine Kopie. ") : "") + unread(pairs) + L("\(bytes(pairs.reduce(0) { $0 + $1.source.size })). Copies are in: \(places(pairs)). This cannot be undone.", "\(bytes(pairs.reduce(0) { $0 + $1.source.size })). Kopien liegen in: \(places(pairs)). Das lässt sich nicht rückgängig machen."))
                         }
                 }
             }.padding(.horizontal, 48).padding(.vertical, 24)
@@ -85,6 +85,11 @@ struct TidyView: View {
     private func add(_ p: String) {
         if !model.settings.compareFolders.contains(p) { model.settings.compareFolders.append(p) }
         session.comparison = nil
+    }
+
+    private func unread(_ pairs: [VerifiedPair]) -> String {
+        let n = pairs.filter(\.isUnread).count
+        return n == 0 ? "" : L("\(files(n)) of them \(n == 1 ? "has a copy" : "have copies") only in the cloud, which Rawkive did not check. ", "Bei \(n == 1 ? "1 Datei" : "\(n) Dateien") davon liegt die Kopie nur in der Cloud, Rawkive hat sie nicht geprüft. ")
     }
 
     private func places(_ pairs: [VerifiedPair]) -> String {
@@ -101,8 +106,14 @@ struct TidyView: View {
                 let old = c.groups.filter { $0.status == .remembered }.count
                 if old > 0 { Text(L("Copied before", "Früher kopiert") + " (\(old))").tag(CompareStatus.remembered) }
             }.pickerStyle(.segmented).labelsHidden()
+            let unread = c.groups.flatMap(\.withCloud).filter(\.isUnread).count, stay = c.cloudOnly - (session.job.deleteInCloud ? unread : 0)
+            if stay > 0 { Notice(text: cloudKeeps(stay, allowed: session.job.deleteInCloud), icon: "icloud") }
+            if unread > 0 {
+                @Bindable var session = session
+                Toggle(isOn: $session.job.deleteInCloud) { Text(L("Delete originals \(cloudChoice.lowercasedFirst)", "Originale löschen, \(cloudChoice.lowercasedFirst)")); Text(cloudRule) }.disabled(session.volume.readOnly)
+            }
             let shown = c.groups.filter { $0.status == filter }
-            if filter == .remembered { Notice(text: L("Exactly these recordings were copied and checked before. Their copies are not in these folders or only in the cloud, so Rawkive cannot tell whether they are still fine. The originals stay.", "Genau diese Aufnahmen wurden schon einmal geprüft kopiert. Ihre Kopien liegen nicht in diesen Ordnern oder nur in der Cloud. Ob sie heute noch heil sind, kann Rawkive nicht sagen. Die Originale bleiben."), icon: "clock.arrow.circlepath") }
+            if filter == .remembered { Notice(text: L("Exactly these recordings were copied and checked before. Their copies are not in these folders or only in the cloud, so Rawkive cannot tell whether they are still fine.", "Genau diese Aufnahmen wurden schon einmal geprüft kopiert. Ihre Kopien liegen nicht in diesen Ordnern oder nur in der Cloud. Ob sie heute noch heil sind, kann Rawkive nicht sagen."), icon: "clock.arrow.circlepath") }
             ForEach(shown.prefix(500)) { g in
                 LabeledContent {
                     Text(g.found.first.map { shortPath($0.copy.path) } ?? bytes(g.group.files.reduce(0) { $0 + $1.size })).lineLimit(1).truncationMode(.middle)
@@ -112,8 +123,7 @@ struct TidyView: View {
                 }
             }
             if shown.count > 500 { Text(L("and \(shown.count - 500) more", "und \(shown.count - 500) weitere")).foregroundStyle(.secondary) }
-            if c.cloudOnly > 0 { Notice(text: cloudKeeps(c.cloudOnly), icon: "icloud") }
-            else if c.skippedCloudFiles > 0 { Notice(text: L("\(c.skippedCloudFiles) cloud files are not on this Mac and were not compared.", "\(c.skippedCloudFiles) Cloud-Dateien liegen nicht auf diesem Mac und wurden nicht verglichen."), icon: "icloud") }
+            if c.cloudOnly == 0, c.skippedCloudFiles > 0 { Notice(text: L("\(c.skippedCloudFiles) cloud files are not on this Mac and were not compared.", "\(c.skippedCloudFiles) Cloud-Dateien liegen nicht auf diesem Mac und wurden nicht verglichen."), icon: "icloud") }
             if !c.unreadable.isEmpty { Notice(text: L("Could not be read: \(folders(c.unreadable.count)).", "Nicht lesbar: \(folders(c.unreadable.count))."), icon: "exclamationmark.triangle.fill") }
         } header: { Text(L("Recordings", "Aufnahmen")) }
     }

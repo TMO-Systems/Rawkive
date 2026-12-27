@@ -3,15 +3,22 @@ import Foundation
 /// Proof that a card file and its copy had the same contents, and what both looked like at that time.
 /// If backups are wanted, this only exists once every one of them is proven.
 public struct VerifiedPair: Sendable {
-    struct Copy: Sendable { let url: URL; let stamp: FileStamp }
+    struct Copy: Sendable {
+        let url: URL; let stamp: FileStamp
+        /// Not on this Mac, so its contents were not compared. See `CloudTrust`.
+        var cloud = false
+    }
     public let source: MediaFile
     public let copy: URL
     let sourceStamp: FileStamp
     let copyStamp: FileStamp
     var backups: [Copy] = []
     let hash: Data
+    var copyInCloud = false
+    /// At least one copy is only in the cloud and was not read. Such a pair only exists if the user accepts that.
+    public var isUnread: Bool { copies.contains(where: \.cloud) }
     public var backupCopies: [URL] { backups.map(\.url) }
-    var copies: [Copy] { [Copy(url: copy, stamp: copyStamp)] + backups }
+    var copies: [Copy] { [Copy(url: copy, stamp: copyStamp, cloud: copyInCloud)] + backups }
     public var fingerprint: Fingerprint { Fingerprint(hash, of: source, copies: copies.map { ($0.url, $0.stamp) }) }
 }
 
@@ -110,6 +117,8 @@ public struct CopyResult: Sendable {
     public var fingerprints: [Fingerprint] = []
     /// Files that were to be checked but are only in the cloud. Their originals stay.
     public var cloudOnly = 0
+    /// Files whose copy is only in the cloud and that may go all the same, because the user wants that. They never count as verified.
+    public var accepted: [VerifiedPair] = []
     /// Sources that failed on the way. The rest came from another one.
     public var lostOrigins: Set<Origin> = []
     /// Where backups were read from.
@@ -193,9 +202,10 @@ public struct CopyEngine: Sendable {
     /// - Parameter known: earlier copies by `MediaFile.id`. They are skipped if still present.
     /// - Parameter backups: the same for every backup. A file is skipped only if it is everywhere.
     /// - Parameter verifyKnown: also compares skipped files, which is required before deleting them.
-    public func run(_ plan: [PlannedGroup], known: [String: String] = [:], backups: [[String: String]] = [], order: BackupOrder = .mainFirst, verifyKnown: Bool = false, verify: Bool = true,
+    /// - Parameter trust: with it, copies that are only in the cloud are accepted for deleting.
+    public func run(_ plan: [PlannedGroup], known: [String: String] = [:], backups: [[String: String]] = [], order: BackupOrder = .mainFirst, verifyKnown: Bool = false, trust: CloudTrust? = nil, verify: Bool = true,
                     card: CardUse = CardUse(), cancel: CancelToken, progress: @escaping (WorkProgress) -> Void) -> CopyResult {
-        Run(engine: self, plan: plan, known: [known] + backups, order: order, verifyKnown: verifyKnown, verify: verify, card: card, cancel: cancel, progress: progress).start()
+        Run(engine: self, plan: plan, known: [known] + backups, order: order, verifyKnown: verifyKnown, trust: trust, verify: verify, card: card, cancel: cancel, progress: progress).start()
     }
 
     /// One file of the card and what is known about its copies. Place 0 is the main one, then come the backups.
@@ -207,6 +217,8 @@ public struct CopyEngine: Sendable {
         var hash: Data?
         var source: FileStamp?
         var proofs: [Int: VerifiedPair.Copy] = [:]
+        /// Copies that are only in the cloud and accepted unread. They prove nothing and are never read from.
+        var clouds: [Int: VerifiedPair.Copy] = [:]
         /// Places that got a new file.
         var made = Set<Int>()
         /// Neither the card nor a copy could be read. Trying again for every backup would take long.
@@ -226,11 +238,17 @@ public struct CopyEngine: Sendable {
             guard let source, let hash, let first = proofs[0], places.allSatisfy({ proofs[$0] != nil }) else { return nil }
             return VerifiedPair(source: file, copy: first.url, sourceStamp: source, copyStamp: first.stamp, backups: places.dropFirst().compactMap { proofs[$0] }, hash: hash)
         }
+        /// The same with cloud copies in the places that have no proof.
+        var accepted: VerifiedPair? {
+            let all = proofs.merging(clouds) { a, _ in a }
+            guard pair == nil, let source, let hash, let first = all[0], places.allSatisfy({ all[$0] != nil }) else { return nil }
+            return VerifiedPair(source: file, copy: first.url, sourceStamp: source, copyStamp: first.stamp, backups: places.dropFirst().compactMap { all[$0] }, hash: hash, copyInCloud: first.cloud)
+        }
     }
 
     /// One import.
     private final class Run {
-        let engine: CopyEngine, order: BackupOrder, verifyKnown, verify: Bool
+        let engine: CopyEngine, order: BackupOrder, verifyKnown, verify: Bool, trust: CloudTrust?
         let card: CardUse, cancel: CancelToken, progress: (WorkProgress) -> Void
         let plan: [PlannedGroup]
         /// Reading and, if verified, reading back.
@@ -244,8 +262,8 @@ public struct CopyEngine: Sendable {
         var folders: [Int: Set<String>] = [:]
         var remote: [Int: Bool] = [:], drives: [Int: Int32] = [:]
 
-        init(engine: CopyEngine, plan: [PlannedGroup], known: [[String: String]], order: BackupOrder, verifyKnown: Bool, verify: Bool, card: CardUse, cancel: CancelToken, progress: @escaping (WorkProgress) -> Void) {
-            self.engine = engine; self.plan = plan; self.order = order; self.verifyKnown = verifyKnown; self.verify = verify; passes = verify ? 2 : 1
+        init(engine: CopyEngine, plan: [PlannedGroup], known: [[String: String]], order: BackupOrder, verifyKnown: Bool, trust: CloudTrust?, verify: Bool, card: CardUse, cancel: CancelToken, progress: @escaping (WorkProgress) -> Void) {
+            self.engine = engine; self.plan = plan; self.order = order; self.verifyKnown = verifyKnown; self.verify = verify; self.trust = trust; passes = verify ? 2 : 1
             self.card = card; self.cancel = cancel; self.progress = progress
             // Asked now, because the card may be gone later.
             items = plan.map { $0.files.map { p in
@@ -276,7 +294,7 @@ public struct CopyEngine: Sendable {
                 if item.made.contains(0) || !item.made.isEmpty && item.urls[0] != nil { result.copied += 1; result.copiedBytes += item.file.size }
                 else if item.made.isEmpty, item.rounds == rounds.count, item.places.allSatisfy({ item.urls[$0] != nil }) { result.alreadyThere += 1 }
                 if let pair = item.pair { result.verified.append(pair) }
-                if item.isCloudOnly { result.cloudOnly += 1 }
+                if let pair = item.accepted { result.accepted.append(pair) } else if item.isCloudOnly { result.cloudOnly += 1 }
                 if let hash = item.hash, !item.proofs.isEmpty { result.fingerprints.append(Fingerprint(hash, of: item.file, copies: item.proofs.sorted { $0.key < $1.key }.map { ($0.value.url, $0.value.stamp) })) }
             }
             return result
@@ -336,10 +354,25 @@ public struct CopyEngine: Sendable {
             // Reading them would download them. They are there, but they prove nothing.
             let local = there.filter { !FileIO.isDataless($0.url) }
             if local.count < there.count { items[g][i].isCloudOnly = true }
+            defer { if let trust { accept(g, i, there.filter { FileIO.isDataless($0.url) }, trust) } }
             if local.isEmpty { return }
             let stamps = (try? same(g, i, local.map(\.url))) ?? local.map { _ in nil }
             for (copy, stamp) in zip(local, stamps) {
                 if let stamp { items[g][i].proofs[copy.place] = .init(url: copy.url, stamp: stamp) } else { items[g][i].urls[copy.place] = nil }
+            }
+        }
+
+        /// Reads the card file, so its checksum can be compared with the one from the import. The copies are not read.
+        private func accept(_ g: Int, _ i: Int, _ copies: [(place: Int, url: URL)], _ trust: CloudTrust) {
+            let file = items[g][i].file
+            if copies.isEmpty { return }
+            if items[g][i].hash == nil {
+                guard let before = FileStamp(file.url), let hash = try? FileIO.hash(file.url, cancel: cancel), FileStamp(file.url) == before else { return }
+                items[g][i].hash = hash; items[g][i].source = before
+            }
+            guard let hash = items[g][i].hash else { return }
+            for c in copies {
+                if let stamp = FileStamp(c.url), trust.accepts(c.url, stamp, for: file, hash: hash) { items[g][i].clouds[c.place] = .init(url: c.url, stamp: stamp, cloud: true) }
             }
         }
 

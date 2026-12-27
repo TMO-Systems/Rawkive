@@ -85,6 +85,8 @@ final class CardSession: Identifiable {
     private(set) var onlyBackups = 0
     /// Skipped files that are only in the cloud, so nobody can compare them without a download.
     private(set) var inCloud = 0
+    /// Originals that went although their copy is only in the cloud and was not checked.
+    private(set) var deletedUnread = 0
     /// Backups that this import leaves out, because their drive is missing.
     private(set) var leftOut: Set<UUID> = [] { didSet { if leftOut != oldValue { check() } } }
     /// The backups of the running or finished import and their project folders.
@@ -113,6 +115,8 @@ final class CardSession: Identifiable {
     var nothingToDo: Bool { !checking && newFiles == 0 && contents?.files.contains(where: job.includes) == true && job.skipKnown && !deletes }
     /// Originals only go if every backup of the template is there.
     var deletes: Bool { job.deleteAfterCopy && !volume.readOnly && !leavesOut }
+    /// The choice about copies in the cloud matters for this card.
+    var asksAboutCloud: Bool { job.deleteAfterCopy && !volume.readOnly && !leavesOut && (inCloud > 0 || mainInCloud || job.deleteInCloud) }
     var leavesOut: Bool { job.backups.contains { leftOut.contains($0.id) } }
     /// The template without the backups that this import leaves out.
     var active: Profile { var p = job; p.backups.removeAll { $0.path.isEmpty || leftOut.contains($0.id) }; return p }
@@ -411,10 +415,11 @@ final class CardSession: Identifiable {
         let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Copying a card")
         defer { ProcessInfo.processInfo.endActivity(activity) }
 
-        // Nothing is deleted without a comparison.
+        // Nothing is deleted without a comparison. Only copies in the cloud can be left out of it.
         let verify = job.verifyCopies || remove
 
         let book = await model.fingerprints()
+        let trust = remove && job.deleteInCloud ? CloudTrust(contents.files, book: book, ledger: ledger) : nil
         let outcome = await Task.detached { () -> Result<(CopyResult, [PlannedGroup], [String]), Error> in
             Result {
                 let known = again ? Known() : try Self.known(contents, job, id, ledger, before, samples, book, token)
@@ -431,7 +436,7 @@ final class CardSession: Identifiable {
                 let homes = Set(planned.compactMap(\.home)).sorted { $0.path < $1.path }
                 let backups = job.backups.map { b in (place: b, folders: Set(planned.map { $0.home(in: b) }).sorted { $0.path < $1.path }) }
                 Task { @MainActor [weak self] in self?.backupHomes = backups; self?.emptyFolders = names; self?.labels = labels; self?.homes = homes; self?.title = first?.lastPathComponent }
-                return (CopyEngine().run(plan, known: known.first, backups: known.backups, order: job.backupOrder, verifyKnown: remove, verify: verify, card: use, cancel: token, progress: report), plan, names)
+                return (CopyEngine().run(plan, known: known.first, backups: known.backups, order: job.backupOrder, verifyKnown: remove, trust: trust, verify: verify, card: use, cancel: token, progress: report), plan, names)
             }
         }.value
 
@@ -468,7 +473,8 @@ final class CardSession: Identifiable {
 
     private func delete(_ pairs: [VerifiedPair]) async {
         let root = volume.url
-        deletion = await Task.detached { CardCleaner.delete(pairs, cardRoot: root) }.value
+        let done = await Task.detached { CardCleaner.delete(pairs, cardRoot: root) }.value, kept = Set(done.kept.map(\.path))
+        deletion = done; deletedUnread = pairs.filter { $0.isUnread && !kept.contains($0.source.relativePath) }.count
     }
 
     /// - Parameter backups: every file then has to be in each of them as well.
@@ -477,8 +483,8 @@ final class CardSession: Identifiable {
         comparedFolders = folders + backups.map(\.path); phase = .comparing; message = nil; comparison = nil; result = nil; deletion = nil; title = nil; progress = WorkProgress()
         let token = CancelToken(); cancel = token
         let report = reporter(), urls = folders.map { URL(fileURLWithPath: $0) }
-        let book = await model.fingerprints()
-        let outcome = await Task.detached { Result { try CardCleaner.compare(contents, with: urls, backups: backups, book: book, cancel: token, progress: report) } }.value
+        let book = await model.fingerprints(), ledger = model.known
+        let outcome = await Task.detached { Result { try CardCleaner.compare(contents, with: urls, backups: backups, book: book, ledger: ledger, cancel: token, progress: report) } }.value
         switch outcome {
         case .success(let r):
             comparison = r
@@ -489,8 +495,9 @@ final class CardSession: Identifiable {
         phase = .ready
     }
 
-    func deleteCompared() async {
-        guard phase == .ready, let pairs = comparison?.removable, !pairs.isEmpty else { return }
+    /// - Parameter cloud: also deletes originals whose copy is only in the cloud.
+    func deleteCompared(cloud: Bool) async {
+        guard phase == .ready, let pairs = comparison?.removable(cloud: cloud), !pairs.isEmpty else { return }
         phase = .deleting
         await delete(pairs)
         comparison = nil
@@ -650,11 +657,24 @@ func driveName(_ path: String) -> String {
     return parts.count > 2 && parts[1] == "Volumes" ? parts[2] : parts.last ?? path
 }
 
-/// Originals whose copies are only in the cloud never go, and nobody should have to guess why.
-func cloudKeeps(_ n: Int) -> String {
-    L("\(files(n)) \(n == 1 ? "is" : "are") only in the cloud. \(n == 1 ? "The original stays" : "The originals stay") on the card, because Rawkive cannot check the copies without a download. To delete them, download the copies first.",
-      n == 1 ? "1 Datei liegt nur in der Cloud. Ihr Original bleibt auf der Karte, weil Rawkive die Kopie ohne Herunterladen nicht prüfen kann. Zum Löschen lade sie vorher herunter."
-      : "\(n) Dateien liegen nur in der Cloud. Ihre Originale bleiben auf der Karte, weil Rawkive die Kopien ohne Herunterladen nicht prüfen kann. Zum Löschen lade sie vorher herunter.")
+/// The name of the choice, the same everywhere.
+var cloudChoice: String { L("Also if the copy is only in the cloud", "Auch wenn die Kopie nur in der Cloud liegt") }
+/// What Rawkive goes by if it cannot read the copy.
+var cloudRule: String {
+    L("Rawkive cannot check such copies without a download. It compares the card with the checksum from the import. Without one, name, size and time have to match.",
+      "Solche Kopien kann Rawkive ohne Herunterladen nicht prüfen. Es vergleicht die Karte mit der Prüfsumme vom Import. Gibt es keine, müssen Name, Größe und Zeit stimmen.")
+}
+
+/// Nobody should have to guess why originals stay.
+/// - Parameter allowed: the user accepts copies in the cloud, but these could not be assigned for sure.
+func cloudKeeps(_ n: Int, allowed: Bool = false) -> String {
+    let start = L("\(files(n)) \(n == 1 ? "is" : "are") only in the cloud. \(n == 1 ? "The original stays" : "The originals stay") on the card, because ", n == 1 ? "1 Datei liegt nur in der Cloud. Ihr Original bleibt auf der Karte, weil " : "\(n) Dateien liegen nur in der Cloud. Ihre Originale bleiben auf der Karte, weil ")
+    if allowed { return start + L("the copies do not clearly match.", "die Kopien nicht eindeutig dazu passen.") }
+    return start + L("Rawkive cannot check the copies without a download. You can download them or allow deleting all the same.", "Rawkive die Kopien ohne Herunterladen nicht prüfen kann. Du kannst sie herunterladen oder das Löschen trotzdem erlauben.")
+}
+
+func cloudGoes(_ n: Int) -> String {
+    L("\(files(n)) \(n == 1 ? "is" : "are") only in the cloud. \(n == 1 ? "The original goes" : "The originals go") all the same.", n == 1 ? "1 Datei liegt nur in der Cloud. Ihr Original wird trotzdem gelöscht." : "\(n) Dateien liegen nur in der Cloud. Ihre Originale werden trotzdem gelöscht.")
 }
 
 extension CopyResult {
@@ -662,3 +682,5 @@ extension CopyResult {
     /// Everything the user has to look at.
     var problems: [FileFailure] { failures + unreadable.map { FileFailure(path: $0, reason: L("could not be read", "nicht lesbar")) } }
 }
+
+extension String { var lowercasedFirst: String { prefix(1).lowercased() + dropFirst() } }

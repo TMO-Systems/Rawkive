@@ -328,6 +328,7 @@ struct CardPanelView: View {
             else { KnownNote(session: session) }
             Toggle(L("Delete originals afterwards", "Originale danach löschen"), isOn: $session.job.deleteAfterCopy).font(.lexend(14)).disabled(session.volume.readOnly)
                     if session.job.deleteAfterCopy, !session.volume.readOnly { DeleteHint(session: session) }
+            if session.asksAboutCloud { CloudToggle(session: session).font(.lexend(14)) }
             Toggle(L("Eject the card afterwards", "Karte danach auswerfen"), isOn: $session.job.ejectAfterCopy).font(.lexend(14))
                 }
             }

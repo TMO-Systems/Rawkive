@@ -25,23 +25,52 @@ public struct Fingerprint: Codable, Hashable, Sendable {
 /// All fingerprints, ready for looking up.
 public struct FingerprintBook: Sendable {
     private var hashes = Set<String>(), sizes = Set<Int64>()
-    private var inodes: [UInt64: Set<String>] = [:]
+    /// The checksums of a file number, by the name the file had on the card.
+    private var inodes: [UInt64: [String: Set<String>]] = [:]
     public init(_ list: [Fingerprint] = []) { add(list) }
 
     public mutating func add(_ list: [Fingerprint]) {
         for f in list {
             hashes.insert(f.hash); sizes.insert(f.size)
-            for c in f.copies { inodes[c.inode, default: []].insert(f.key) }
+            for c in f.copies { inodes[c.inode, default: [:]][f.key, default: []].insert(f.hash) }
         }
     }
     /// Leaves out what the book already knows about the same copies.
     public func unknown(_ list: [Fingerprint]) -> [Fingerprint] {
-        list.filter { f in !hashes.contains(f.hash) || !f.copies.allSatisfy { inodes[$0.inode]?.contains(f.key) == true } }
+        list.filter { f in !hashes.contains(f.hash) || !f.copies.allSatisfy { inodes[$0.inode]?[f.key]?.contains(f.hash) == true } }
     }
     func has(size: Int64) -> Bool { sizes.contains(size) }
     func has(_ hash: Data) -> Bool { hashes.contains(Fingerprint.text(hash)) }
     /// What the file with this number was called on the card.
-    func keys(inode: UInt64) -> Set<String> { inodes[inode] ?? [] }
+    func keys(inode: UInt64) -> Set<String> { Set((inodes[inode] ?? [:]).keys) }
+    /// Checksums of the file with this number. Empty if it was never checked under this name.
+    func hashes(inode: UInt64, key: String) -> Set<String> { inodes[inode]?[key] ?? [] }
+}
+
+/// Decides whether a copy that is only in the cloud may stand in for a checked one, if the user wants that.
+/// Its contents are never read, because that would download them.
+public struct CloudTrust: Sendable {
+    private let book: FingerprintBook, ledger: [String: [String]]
+    /// Files of the card that look the same from outside. A name does not tell which one the copy belongs to.
+    private let twins: Set<String>
+
+    public init(_ files: [MediaFile], book: FingerprintBook, ledger: [String: [String]]) {
+        self.book = book; self.ledger = ledger
+        twins = Set(Dictionary(grouping: files, by: \.ledgerKey).filter { $0.value.count > 1 }.keys)
+    }
+
+    /// - Parameter hash: the contents of the card file, read just now.
+    func accepts(_ copy: URL, _ stamp: FileStamp, for file: MediaFile, hash: Data) -> Bool {
+        guard stamp.size == file.size, KnownCopies.sameTime(stamp.modifiedSeconds, Int(file.modified.timeIntervalSince1970), exact: true) else { return false }
+        // The checksum from the import decides, also against a matching name.
+        let known = book.hashes(inode: stamp.inode, key: file.ledgerKey)
+        if !known.isEmpty { return known.contains(Fingerprint.text(hash)) }
+        if twins.contains(file.ledgerKey) { return false }
+        if copy.lastPathComponent.lowercased() == file.name.lowercased() { return true }
+        // Rawkive gave it this name in an import before there were checksums.
+        let path = copy.canonical.path
+        return ledger[file.ledgerKey]?.contains { URL(fileURLWithPath: $0).canonical.path == path } == true
+    }
 }
 
 /// One line per file. New ones are added at the end, so a long history does not slow down an import.
