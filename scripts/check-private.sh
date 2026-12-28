@@ -14,6 +14,10 @@ mail='[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}'
 fine='@(users\.noreply\.github\.com|noreply\.github\.com|example\.(com|org))|git@github\.com|@[23]x\.'
 words=""; [[ -s .git/private-words ]] && words="$(grep -v '^ *$' .git/private-words | paste -sd '|' -)"
 
+# The account name in your noreply address is public anyway, so it may be the name of your commits.
+login="$(git config user.email 2>/dev/null | sed -nE 's/^[0-9]+\+([A-Za-z0-9-]+)@users\.noreply\.github\.com$/\1/p' || true)"
+people() { git log -1 --format='%an%n%ae%n%cn%n%ce' "$1" | if [[ -n "$login" ]]; then sed -E "s/^([0-9]+\+$login@users\.noreply\.github\.com|$login)$//"; else cat; fi; }
+
 bad=0
 report() { if [[ -n "$2" ]]; then echo "Possible $1 in:"; echo "$2" | sort -u; bad=1; fi; }
 
@@ -34,7 +38,8 @@ if [[ "${1:-}" == --history ]]; then
     [[ -z "$words" ]] || report "private word of commit ${c:0:9}" "$(git grep -aliE -e "$words" "$c" -- ":!$self" | cut -d: -f2- || true)"
     report "e-mail address of commit ${c:0:9}" "$(git grep -IoE -e "$mail" "$c" -- ":!$self" | grep -vE "$fine" | cut -d: -f2 || true)"
     text="$(git log -1 --format='%B' "$c" | grep -viE '^(signed-off|reported|reviewed|tested|suggested|co-authored)-by:' || true)"
-    if grep -oE "$mail" <<<"$text" | grep -qvE "$fine" || grep -qE "$home|$token" <<<"$text" || { [[ -n "$words" ]] && git log -1 --format='%an %ae %cn %ce %B' "$c" | grep -qiE "$words"; }; then
+    who="$(people "$c"; git log -1 --format='%B' "$c")"
+    if grep -oE "$mail" <<<"$text" | grep -qvE "$fine" || grep -qE "$home|$token" <<<"$text" || { [[ -n "$words" ]] && grep -qiE "$words" <<<"$who"; }; then
       report "private data" "the message or author of commit ${c:0:9}"
     fi
   done < <(git rev-list --all)
