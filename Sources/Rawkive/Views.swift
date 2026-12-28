@@ -107,6 +107,7 @@ struct TidyView: View {
                 if old > 0 { Text(L("Copied before", "Früher kopiert") + " (\(old))").tag(CompareStatus.remembered) }
             }.pickerStyle(.segmented).labelsHidden()
             let unread = c.groups.flatMap(\.withCloud).filter(\.isUnread).count, stay = c.cloudOnly - (session.job.deleteInCloud ? unread : 0)
+            if c.protected > 0 { Notice(text: protectedStays(c.protected), icon: "lock.fill") }
             if stay > 0 { Notice(text: cloudKeeps(stay, allowed: session.job.deleteInCloud), icon: "icloud") }
             if unread > 0 {
                 @Bindable var session = session

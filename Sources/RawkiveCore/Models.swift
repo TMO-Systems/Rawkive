@@ -49,6 +49,10 @@ public struct MediaFile: Identifiable, Hashable, Sendable {
     public let modified: Date
     /// Files with the same key belong together (RAW + JPG, video + flight data, both 360° lenses).
     public let groupKey: String
+    /// Protected in the camera, so its original cannot be deleted.
+    public var isProtected = false
+    /// Belongs to no recording and is only copied with the whole card, such as the index files of a camera.
+    public var isExtra = false
 
     public var name: String { url.lastPathComponent }
     public var stem: String { url.deletingPathExtension().lastPathComponent }
@@ -101,6 +105,8 @@ public struct CardContents: Sendable {
     public var unreadable: [String]
     /// Files that cameras and systems make for themselves, by extension. They are neither copied nor listed.
     public var ignored: [String: Int] = [:]
+    /// Unknown files and those of the camera, except programs. Only copied where the card stays as it is.
+    public var extras: [MediaFile] = []
 
     public var files: [MediaFile] { groups.flatMap(\.files) }
     public var totalBytes: Int64 { files.reduce(0) { $0 + $1.size } }

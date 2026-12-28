@@ -36,11 +36,26 @@ final class CardSession: Identifiable {
     unowned let model: AppModel
     var mounted = true
     var phase: Phase = .scanning
-    var contents: CardContents? { didSet { kinds = Set(contents?.files.map(\.category) ?? []) } }
+    var contents: CardContents? { didSet { kinds = Set(contents?.files.map(\.category) ?? []); choose() } }
     /// The kinds of files on the card. The screen asks for them often, and a card can have thousands of files.
     private var kinds: Set<MediaCategory> = []
     /// A working copy. Changes apply to this run only unless they are saved.
-    var job: Profile { didSet { if job != oldValue { check(counts: affectsCount(oldValue)) } } }
+    var job: Profile { didSet { if job != oldValue { choose(); check(counts: affectsCount(oldValue)) } } }
+    /// Days that the user picked for this import. Nil for what the template says.
+    var pickedDays: Set<String>? { didSet { if pickedDays != oldValue { choose(); check() } } }
+    /// The part of the card that is imported.
+    private(set) var wanted: CardContents?
+    /// The days on the card with the number of their files, the oldest first.
+    private(set) var days: [(day: String, files: Int)] = []
+    /// Files that were protected in the camera, with those that belong to them.
+    private(set) var protectedFiles = 0
+    /// What goes along, see `mark`. The second one belongs to the running or finished import, because the newest day can be another one afterwards.
+    private var wantedMarks: Set<String> = []
+    private var importedMarks: Set<String> = []
+    /// Originals that stayed because they were protected in the camera.
+    private(set) var keptProtected = 0
+    /// The folder of this card in the project and what is in it, if the card stays as it is.
+    private(set) var cardTree: (name: String?, folders: [(name: String, files: Int)])?
     var project = "" { didSet { if project != oldValue { askingForName = false; check(after: 0.2, counts: false) } } }
     /// Set if the user picked a project folder that already exists.
     var existingProject: String? { didSet { if existingProject != oldValue { askingForName = false; check(counts: false) } } }
@@ -83,7 +98,7 @@ final class CardSession: Identifiable {
     /// Originals that went although their copy is only in the cloud and was not checked.
     private(set) var deletedUnread = 0
     /// Backups that this import leaves out, because their drive is missing.
-    private(set) var leftOut: Set<UUID> = [] { didSet { if leftOut != oldValue { check() } } }
+    private(set) var leftOut: Set<UUID> = [] { didSet { if leftOut != oldValue { choose(); check() } } }
     /// The backups of the running or finished import and their project folders.
     private(set) var backupHomes: [(place: BackupPlace, folders: [URL])] = []
     /// Backups that the running or finished import left out.
@@ -107,7 +122,7 @@ final class CardSession: Identifiable {
 
     var isBusy: Bool { [.copying, .deleting, .comparing].contains(phase) }
     /// Everything was copied earlier and nothing is to be deleted.
-    var nothingToDo: Bool { !checking && newFiles == 0 && contents?.files.contains(where: job.includes) == true && job.skipKnown && !deletes }
+    var nothingToDo: Bool { !checking && newFiles == 0 && wanted?.files.contains(where: job.includes) == true && job.skipKnown && !deletes }
     /// Originals only go if every backup of the template is there.
     var deletes: Bool { job.deleteAfterCopy && !volume.readOnly && !leavesOut }
     /// The choice about copies in the cloud matters for this card.
@@ -152,9 +167,37 @@ final class CardSession: Identifiable {
 
     // MARK: What is new
 
+    /// Files by place, size and time, others by their place.
+    private func mark(_ f: MediaFile) -> String { f.relativePath + "|" + f.ledgerKey }
+
+    /// Finds out which part of the card is imported.
+    private func choose() {
+        guard let contents else { wanted = nil; wantedMarks = []; days = []; protectedFiles = 0; return }
+        let p = active, part = contents.chosen(p, days: pickedDays)
+        let extras = part.files.filter(\.isExtra) + (p.takesExtras ? part.extras : [])
+        wanted = part
+        wantedMarks = Set(part.files.filter { p.includes($0) }.map(mark)).union(extras.filter(p.includes).map(\.relativePath))
+        days = contents.days(p)
+        protectedFiles = contents.groups.filter(\.isProtected).flatMap(\.files).filter(p.includes).count
+    }
+
+    /// Only a part of the recordings was chosen, for this import or in the template.
+    var isPart: Bool { pickedDays != nil || job.isPartial }
+    /// Files that Rawkive knows and that do not go along, also previews.
+    var notChosen: Int { contents?.files.filter { !wantedMarks.contains(mark($0)) }.count ?? 0 }
+    /// Everything on the card that Rawkive knows or takes along.
+    var total: Int { (contents?.files.count ?? 0) + (wanted?.files.filter(\.isExtra).count ?? 0) }
+    /// Files that nobody knows and that do not go along.
+    var unknownLeft: Int { contents?.unknownFiles.filter { !wantedMarks.contains($0) }.count ?? 0 }
+    var notChosenText: String {
+        isPart ? L("Not selected: \(files(notChosen))", "Nicht ausgewählt: \(files(notChosen))") : L("Not part of this template: \(files(notChosen))", "Nicht in dieser Vorlage: \(files(notChosen))")
+    }
+    /// Files that are missing in a copy that looks like the whole card.
+    var missingInCard: Int { job.layout == .card || isPart && active.backups.contains { $0.layout == .card } ? notChosen + unknownLeft : 0 }
+
     private func affectsCount(_ old: Profile) -> Bool {
-        guard let contents else { return false }
-        func key(_ p: Profile) -> [AnyHashable] { [KnownCopies.roots(contents, p, cardID: volume.id), p.skipKnown, p.skipAnywhere, p.categories, p.excludedExtensions, p.skipPreviews, p.skipThumbnails] }
+        guard let contents = wanted else { return false }
+        func key(_ p: Profile) -> [AnyHashable] { [KnownCopies.roots(contents, p, cardID: volume.id), p.skipKnown, p.skipAnywhere, p.categories, p.excludedExtensions, p.skipPreviews, p.skipThumbnails, p.layout, p.wholeCard, p.days, p.onlyProtected] }
         return key(old) != key(job)
     }
 
@@ -170,7 +213,7 @@ final class CardSession: Identifiable {
     /// Counts again what is new for the current template and where it goes. Searching a large drive can take a while.
     private func check(after delay: Double = 0, counts: Bool = true) {
         checkTask?.cancel()
-        guard let contents else { return }
+        guard let contents = wanted, let all = self.contents else { return }
         if counts { checking = true }
         listing = FolderListing()
         let job = active, planner = planner(), id = volume.id, ledger = model.known, model = model, before = found, samples = samples, stop = CancelToken()
@@ -179,22 +222,30 @@ final class CardSession: Identifiable {
             if Task.isCancelled { return }
             let book = await model.fingerprints()
             let outcome = await withTaskCancellationHandler {
-                await Task.detached { () -> (found: [String: [String: [String]]], skipped: [String: String], overview: [UUID: [UUID: [MediaCategory: Int]]], space: [DriveSpace], onlyBackups: Int, inCloud: Int)? in
-                    guard let known = try? Self.known(contents, job, id, ledger, before, samples, book, stop) else { return nil }
+                await Task.detached { () -> (found: [String: [String: [String]]], skipped: [String: String], overview: [UUID: [UUID: [MediaCategory: Int]]], space: [DriveSpace], onlyBackups: Int, inCloud: Int, tree: (name: String?, folders: [(name: String, files: Int)])?)? in
+                    guard let known = try? Self.known(contents, all, job, id, ledger, before, samples, book, stop) else { return nil }
                     let skipped = known.skipped
                     // With nothing new, show what importing anyway would do.
-                    let all = contents.files.filter(job.includes).allSatisfy { skipped[$0.id] != nil }
+                    let nothingNew = contents.files.filter(job.includes).allSatisfy { skipped[$0.id] != nil }
                     var overview: [UUID: [UUID: [MediaCategory: Int]]] = [:]
                     let plan = (try? planner.plan(contents)) ?? []
-                    for f in plan.flatMap(\.files) where all || skipped[f.file.id] == nil {
+                    for f in plan.flatMap(\.files) where nothingNew || skipped[f.file.id] == nil {
                         let place = job.place(for: f.kind).id
                         overview[place, default: [:]][f.route.last ?? place, default: [:]][f.file.category, default: 0] += 1
                     }
-                    return (known.found, skipped, overview, (try? CopyEngine().space(plan, known: known.first, backups: known.backups)) ?? [], known.first.count - skipped.count, known.inCloud)
+                    var tree: (name: String?, folders: [(name: String, files: Int)])?
+                    if job.layout == .card, let first = plan.first?.files.first, let home = first.home {
+                        let depth = first.file.relativePath.split(separator: "/").count - 1
+                        let card = (0..<depth).reduce(first.folder) { u, _ in u.deletingLastPathComponent() }
+                        var folders: [String: Int] = [:]
+                        for f in plan.flatMap(\.files) where nothingNew || skipped[f.file.id] == nil { folders[f.typeFolder ?? "", default: 0] += 1 }
+                        tree = (card.standardizedFileURL.path == home.standardizedFileURL.path ? nil : card.lastPathComponent, folders.sorted { $0.key < $1.key }.map { ($0.key, $0.value) })
+                    }
+                    return (known.found, skipped, overview, (try? CopyEngine().space(plan, known: known.first, backups: known.backups)) ?? [], known.first.count - skipped.count, known.inCloud, tree)
                 }.value
             } onCancel: { stop.cancel() }
             guard let self, !Task.isCancelled, let outcome else { return }
-            self.found = outcome.found; self.skipped = outcome.skipped; self.overview = outcome.overview; self.space = outcome.space; self.onlyBackups = outcome.onlyBackups; self.inCloud = outcome.inCloud
+            self.found = outcome.found; self.skipped = outcome.skipped; self.overview = outcome.overview; self.space = outcome.space; self.onlyBackups = outcome.onlyBackups; self.inCloud = outcome.inCloud; self.cardTree = outcome.tree
             let new = contents.files.filter { job.includes($0) && outcome.skipped[$0.id] == nil }
             self.newFiles = new.count; self.newBytes = new.reduce(0) { $0 + $1.size }
             self.checking = false
@@ -210,10 +261,10 @@ final class CardSession: Identifiable {
         var inCloud = 0
     }
 
-    private nonisolated static func known(_ contents: CardContents, _ job: Profile, _ id: String, _ ledger: [String: [String]], _ before: [String: [String: [String]]], _ samples: SampleCache, _ book: FingerprintBook, _ stop: CancelToken) throws -> Known {
+    private nonisolated static func known(_ contents: CardContents, _ all: CardContents, _ job: Profile, _ id: String, _ ledger: [String: [String]], _ before: [String: [String: [String]]], _ samples: SampleCache, _ book: FingerprintBook, _ stop: CancelToken) throws -> Known {
         var found = before
         if job.skipKnown {
-            for root in KnownCopies.roots(contents, job, cardID: id) where found[root.path] == nil && PathPlanner.missingVolume(root) == nil { found[root.path] = try KnownCopies.search(root, for: contents.files, card: contents.root, book: book, cancel: stop) }
+            for root in KnownCopies.roots(contents, job, cardID: id) where found[root.path] == nil && PathPlanner.missingVolume(root) == nil { found[root.path] = try KnownCopies.search(root, for: all.files + all.extras, card: contents.root, book: book, cancel: stop) }
         }
         let first = try KnownCopies.skipped(contents, job, cardID: id, ledger: ledger, found: found, samples: samples, cancel: stop)
         let backups = try job.backups.map { try KnownCopies.skipped(contents, job, cardID: id, in: $0, ledger: ledger, found: found, samples: samples, cancel: stop) }
@@ -224,11 +275,11 @@ final class CardSession: Identifiable {
     /// Waits until the numbers are right.
     func settle() async { while checking { await checkTask?.value; await Task.yield() } }
 
-    func use(_ profile: Profile) { job = profile; chosen = true }
+    func use(_ profile: Profile) { pickedDays = nil; job = profile; chosen = true }
 
     /// The same card again after an interrupted import: goes on in the same project.
     func resume(_ before: CardSession) {
-        fixedJob = before.job; chosen = before.chosen
+        fixedJob = before.job; chosen = before.chosen; pickedDays = before.pickedDays
         if before.hasProject, let title = before.title { existingProject = title }
         else { project = before.project; existingProject = before.existingProject }
     }
@@ -271,13 +322,19 @@ final class CardSession: Identifiable {
 
     /// One example path per file type, or why copying is not possible.
     var preview: (paths: [String], problem: String?) {
-        guard var sample = contents else { return ([], nil) }
+        guard var sample = wanted else { return ([], nil) }
         var seen = Set<MediaCategory>()
         sample.groups = sample.groups.filter { g in g.lead.map { job.includes($0) && seen.insert($0.category).inserted } ?? false }
         do {
             let plan = try planner().plan(sample)
-            return (plan.compactMap { p in p.files.first { $0.file.id == p.group.lead?.id }?.url(suffix: 0).path }.map(shortPath), plan.isEmpty ? L("Nothing selected to copy.", "Nichts zum Kopieren ausgewählt.") : nil)
+            return (plan.compactMap { p in p.files.first { $0.file.id == p.group.lead?.id }?.url(suffix: 0).path }.map(shortPath), plan.isEmpty ? nothingChosen : nil)
         } catch { return ([], explain(error)) }
+    }
+
+    private var nothingChosen: String {
+        if pickedDays?.isEmpty == true { return L("Choose at least one day.", "Wähle mindestens einen Tag.") }
+        if job.onlyProtected, protectedFiles == 0 { return L("Nothing on this card was protected in the camera.", "Auf dieser Karte ist nichts in der Kamera geschützt.") }
+        return isPart ? L("There are no recordings for this selection on the card.", "Für diese Auswahl gibt es keine Aufnahmen auf der Karte.") : L("Nothing selected to copy.", "Nichts zum Kopieren ausgewählt.")
     }
 
     /// What keeps this card from being imported, for the report.
@@ -372,7 +429,7 @@ final class CardSession: Identifiable {
         let r = result
         if r?.isComplete == false, hasProject, let title { existingProject = title }
         result = nil; deletion = nil; message = nil; title = nil
-        if r?.isComplete == true { leftOut = [] }
+        if r?.isComplete == true { leftOut = []; pickedDays = nil }
         if !mounted { model.dismiss(self) }
     }
 
@@ -399,7 +456,10 @@ final class CardSession: Identifiable {
 
     /// - Parameter again: also copies what is already there.
     func copy(again: Bool = false) async {
-        guard phase == .ready, let contents else { return }
+        // "Today" may be another day by now.
+        choose()
+        guard phase == .ready, let contents = wanted, let all = self.contents else { return }
+        importedMarks = wantedMarks; keptProtected = 0
         askingForName = false; phase = .copying; message = nil; lastError = nil; result = nil; deletion = nil; comparison = nil; progress = WorkProgress(); paused = false; clock = WorkClock(); emptyFolders = []; labels = [:]; homes = []; backupHomes = []; missedBackups = job.backups.filter { leftOut.contains($0.id) }; title = nil; listing = FolderListing()
         let token = CancelToken(); cancel = token
         let job = active, planner = planner(), report = reporter(), use = CardUse()
@@ -417,9 +477,12 @@ final class CardSession: Identifiable {
         let trust = remove && job.deleteInCloud ? CloudTrust(contents.files, book: book, ledger: ledger) : nil
         let outcome = await Task.detached { () -> Result<(CopyResult, [PlannedGroup], [String]), Error> in
             Result {
-                let known = again ? Known() : try Self.known(contents, job, id, ledger, before, samples, book, token)
+                let known = again ? Known() : try Self.known(contents, all, job, id, ledger, before, samples, book, token)
                 let plan = try planner.plan(contents)
                 try CopyEngine().checkSpace(plan, known: known.first, backups: known.backups)
+                // These come first, because the card may be taken out while the backups are still made.
+                let extras = planner.extras(contents, for: plan)
+                try CopyEngine().checkSpace(extras)
                 let empty = planner.emptyFolders(plan)
                 try CopyEngine().create(empty)
                 // A backup that cannot be written to is reported with its files and does not stop the others.
@@ -431,7 +494,10 @@ final class CardSession: Identifiable {
                 let homes = Set(planned.compactMap(\.home)).sorted { $0.path < $1.path }
                 let backups = job.backups.map { b in (place: b, folders: Set(planned.map { $0.home(in: b) }).sorted { $0.path < $1.path }) }
                 Task { @MainActor [weak self] in self?.backupHomes = backups; self?.emptyFolders = names; self?.labels = labels; self?.homes = homes; self?.title = first?.lastPathComponent }
-                return (CopyEngine().run(plan, known: known.first, backups: known.backups, order: job.backupOrder, verifyKnown: remove, trust: trust, verify: verify, card: use, cancel: token, progress: report), plan, names)
+                let more = extras.isEmpty ? nil : CopyEngine().run(extras, verify: verify, cancel: token) { _ in }
+                var result = CopyEngine().run(plan, known: known.first, backups: known.backups, order: job.backupOrder, verifyKnown: remove, trust: trust, verify: verify, card: use, cancel: token, progress: report)
+                if let more, let place = job.backups.first(where: { $0.layout == .card })?.path { result.add(extras: more, place: place) }
+                return (result, plan, names)
             }
         }.value
 
@@ -450,6 +516,7 @@ final class CardSession: Identifiable {
             // Deleting needs a run without any problem.
             if remove, copied.isComplete {
                 phase = .deleting
+                keptProtected = plan.filter(\.group.isProtected).flatMap(\.files).count
                 await delete(CardCleaner.removable(after: copied, plan: plan))
             }
             model.log(HistoryEntry(kind: .copy, card: volume.name, profile: job.name, project: projectTitle, copied: copied.copied,
@@ -511,7 +578,8 @@ final class CardSession: Identifiable {
     /// Recordings and unknown files that this import left on the card. Previews and other small companions do not count.
     var leftBehind: Int {
         guard let contents else { return 0 }
-        return contents.files.filter { !job.includes($0) && $0.category != .sidecar }.count + contents.unknownFiles.count
+        let marks = result == nil ? wantedMarks : importedMarks
+        return contents.files.filter { $0.category != .sidecar && !marks.contains(mark($0)) }.count + contents.unknownFiles.filter { !marks.contains($0) }.count
     }
 
     /// What to do with the card after an import.
@@ -536,7 +604,8 @@ final class CardSession: Identifiable {
     /// True only if every single file on the card has a copy compared in this run.
     var everythingVerified: Bool {
         guard let result, result.isComplete, missedBackups.isEmpty, let contents else { return false }
-        return deletion == nil && contents.unknownFiles.isEmpty && contents.unreadable.isEmpty && !contents.files.isEmpty
+        let safe = Set(result.verified.map(\.source.relativePath))
+        return deletion == nil && contents.unknownFiles.allSatisfy(safe.contains) && contents.unreadable.isEmpty && !contents.files.isEmpty
             && Set(result.verified.map(\.source.id)).isSuperset(of: contents.files.map(\.id))
     }
 }

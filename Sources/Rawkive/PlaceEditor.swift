@@ -116,6 +116,7 @@ struct BackupsField: View {
                     state(b)
                 }
             }
+            if profile.layout == .project, profile.backups.contains(where: { $0.layout == .card }) { WholeCardToggle(profile: $profile, small: small) }
             if profile.backups.count > 0 {
                 SelectField(text: profile.backupOrder.title, height: small ? 30 : 38) { ForEach(BackupOrder.allCases) { o in Button(o.title) { profile.backupOrder = o } } }
                     .accessibilityLabel(L("Order", "Reihenfolge")).accessibilityValue(profile.backupOrder.title)
@@ -230,8 +231,54 @@ struct PlaceEditor: View {
     }
 
     var body: some View {
-        let p = place
         VStack(alignment: .leading, spacing: small ? 16 : 24) {
+            layout
+            if profile.layout == .card { whole; exceptions } else { sorted }
+        }
+    }
+
+    /// Own folders, or the card as it is.
+    private var layout: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Flow(gap: 8) {
+                ForEach(BackupPlace.Layout.allCases) { l in
+                    let on = profile.layout == l
+                    Button(l == .project ? L("Own folders", "Eigene Ordner") : L("As on the card", "Wie auf der Karte")) { withAnimation(.easeOut(duration: 0.2)) { profile.layout = l } }
+                        .buttonStyle(Chip(on: on, height: height)).fixedSize().accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            if profile.layout == .card { note(L("Folders and file names stay as they are on the card. Folders for file types and new file names do not apply.", "Ordner und Dateinamen bleiben, wie sie auf der Karte sind. Ordner je Dateityp und neue Dateinamen gelten dann nicht.")) }
+        }
+    }
+    private func note(_ text: String) -> some View { Text(text).font(.lexend(13)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true) }
+
+    /// The settings for a card that stays as it is.
+    private var whole: some View {
+        VStack(alignment: .leading, spacing: small ? 16 : 24) {
+            PathField(path: $profile.basePath, height: fieldHeight)
+            block(L("Project folder", "Projektordner")) {
+                if let node = profile.folders.path({ $0.contains(.project) })?.last {
+                    NameEditor(text: Binding(get: { profile.folders.find(node.id)?.name ?? "" }, set: { new in profile.folders.change(node.id) { $0.name = new } }),
+                               all: FolderToken.allCases.map { Placeholder(id: $0.key, title: $0.sign, help: $0.help) }, label: L("Project folder", "Projektordner"), small: small)
+                    note(L("e.g. ", "z. B. ") + sample.name(node, profile.main, in: profile))
+                } else {
+                    note(L("This template has no project folder. The cards go right into the main folder.", "Diese Vorlage hat keinen Projektordner. Die Karten kommen direkt in den Hauptordner."))
+                    Button(L("Add a project folder", "Projektordner hinzufügen")) { profile.folders.insert(FolderNode(name: FolderToken.date.marker + "_" + FolderToken.project.marker), at: 0) }.buttonStyle(SideButton(height: small ? 32 : 40))
+                }
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                Toggle(isOn: $profile.cardFolder) {
+                    Text(L("A folder for each card", "Eigener Ordner je Karte")).font(.lexend(small ? 13 : 15))
+                    Hint(L("Named like the card. Without it, a card only gets one if its files would mix with those of another card.", "Heißt wie die Karte. Ohne ihn bekommt eine Karte nur dann einen, wenn sich ihre Dateien sonst mit denen einer anderen mischen würden.")).fixedSize(horizontal: false, vertical: true)
+                }
+                WholeCardToggle(profile: $profile, small: small)
+            }
+        }
+    }
+
+    private var sorted: some View {
+        let p = place
+        return VStack(alignment: .leading, spacing: small ? 16 : 24) {
             tabs
             TreeEditor(place: p, root: AnyView(PathField(path: p.path, empty: own == nil ? L("Choose a folder", "Ordner auswählen") : L("Same as “Everything”", "Wie bei „Alles“"), start: profile.basePath, clearable: own != nil, height: fieldHeight)),
                        sample: sample, profile: profile, elsewhere: own == nil ? Set(MediaCategory.recordings).subtracting(free) : [], small: small).id(p.wrappedValue.id)
@@ -315,7 +362,7 @@ struct PlaceEditor: View {
                             SelectField(text: rule.category?.kindTitle ?? L("All types", "Alle Typen"), height: fieldHeight) {
                                 Button(L("All types", "Alle Typen")) { rule.category = nil }
                                 ForEach(MediaCategory.recordings) { c in Button(c.kindTitle) { rule.category = c } }
-                            }.accessibilityLabel(L("File type", "Dateityp"))
+                            }.accessibilityLabel(L("File type", "Dateityp")).disabled(profile.layout == .card)
                         }
                         PathField(path: $rule.path, start: profile.basePath, height: fieldHeight)
                     }
@@ -362,11 +409,13 @@ struct FileNameEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: small ? 7 : 12) {
             if small { Text(L("File name", "Dateiname")).font(.lexend(13, .semibold)) } else { Heading(L("File name", "Dateiname")) }
+            if profile.layout == .card { Text(L("Names stay as they are on the card.", "Namen bleiben, wie sie auf der Karte sind.")).font(.lexend(13)).foregroundStyle(Theme.muted) } else {
             NameEditor(text: Binding(get: { profile.renameEnabled ? profile.renamePattern : "{name}" }, set: { new in
                 profile.renameEnabled = !new.isEmpty && new != "{name}"
                 if profile.renameEnabled { profile.renamePattern = new }
             }), all: FilePart.allCases.map { Placeholder(id: $0.rawValue, title: $0.sign) }, label: L("File name", "Dateiname"), small: small)
             Text(L("e.g. ", "z. B. ") + example).font(.lexend(13)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -444,24 +493,131 @@ struct TargetTree: View {
         // The small window leaves out folders that nothing goes into.
         let rows = small ? all.filter { reached($0.node, plan) } : all
         VStack(alignment: .leading, spacing: 0) {
+            if session.job.layout == .card { card(sample) } else {
             if let own = plan[place.id] { line(L("directly in this folder", "direkt in diesem Ordner"), 0, own, true) }
             ForEach(rows.prefix(small ? 9 : 40), id: \.node.id) { r in line(sample.name(r.node, place, in: session.job), r.depth, plan[r.node.id], reached(r.node, plan)) }
             if small, rows.count > 9 { Text(L("and \(folders(rows.count - 9)) more", "und \(folders(rows.count - 9)) mehr")).font(.lexend(12)).foregroundStyle(Theme.muted).padding(.top, 4).padding(.leading, 10) }
             else if rows.count < all.count, !session.overview.isEmpty { Text(L("plus \(folders(all.count - rows.count)) this card has nothing for", "dazu \(folders(all.count - rows.count)), für die nichts auf der Karte ist")).font(.lexend(12)).foregroundStyle(Theme.muted).padding(.top, 4).padding(.leading, 10) }
+            }
         }.padding(.top, 2).animation(.easeOut(duration: 0.2), value: plan)
+    }
+
+    @ViewBuilder private func card(_ sample: Sample) -> some View {
+        let project = place.folders.path { $0.contains(.project) } ?? []
+        ForEach(Array(project.enumerated()), id: \.element.id) { i, n in line(sample.name(n, place, in: session.job), i, nil, true) }
+        if let tree = session.cardTree {
+            let depth = project.count + (tree.name == nil ? 0 : 1)
+            if let name = tree.name { row(name, project.count, "", true) }
+            ForEach(tree.folders.prefix(small ? 6 : 20), id: \.name) { f in row(f.name.isEmpty ? L("directly in this folder", "direkt in diesem Ordner") : f.name, depth, files(f.files), true) }
+        }
+        if session.missingInCard > 0 {
+            Text(L("This is not the whole card: \(files(session.missingInCard)) \(session.missingInCard == 1 ? "stays" : "stay") behind.", "Das ist nicht die ganze Karte: \(files(session.missingInCard)) \(session.missingInCard == 1 ? "kommt" : "kommen") nicht mit."))
+                .font(.lexend(small ? 12 : 13)).foregroundStyle(Theme.accent).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
+        }
     }
 
     private func reached(_ n: FolderNode, _ plan: [UUID: [MediaCategory: Int]]) -> Bool { plan[n.id] != nil || n.children.contains { reached($0, plan) } }
 
     private func line(_ name: String, _ depth: Int, _ files: [MediaCategory: Int]?, _ used: Bool) -> some View {
+        row(name, depth, files.map(count) ?? (used || session.overview.isEmpty ? "" : L("stays empty", "bleibt leer")), used)
+    }
+    private func row(_ name: String, _ depth: Int, _ text: String, _ used: Bool) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "arrow.turn.down.right").font(.system(size: 9)).foregroundStyle(Theme.border)
             Text(name).font(.lexend(small ? 12 : 13, .medium)).foregroundStyle(used ? Theme.text : Theme.muted).lineLimit(1).truncationMode(.middle).layoutPriority(1)
             Spacer(minLength: 4)
-            Text(files.map(count) ?? (used || session.overview.isEmpty ? "" : L("stays empty", "bleibt leer"))).font(.lexend(12)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.tail)
+            Text(text).font(.lexend(12)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.tail)
         }.padding(.leading, 10 + CGFloat(depth) * (small ? 14 : 18)).frame(height: small ? 23 : 28).accessibilityElement(children: .combine)
     }
     private func count(_ files: [MediaCategory: Int]) -> String { (MediaCategory.recordings + [.sidecar]).compactMap { c in files[c].map { "\(c.kindTitle) (\($0))" } }.joined(separator: ", ") }
+}
+
+/// Also takes files that belong to no recording, so the copy is like the card.
+struct WholeCardToggle: View {
+    @Binding var profile: Profile
+    var small = false
+    var body: some View {
+        Toggle(isOn: $profile.wholeCard) {
+            Text(L("Include the camera's own files", "Eigene Dateien der Kamera mitnehmen")).font(.lexend(small ? 13 : 15))
+            Hint(L("Small index files and everything else on the card, so the copy is complete. Only where the card stays as it is. Programs are never copied.", "Kleine Verzeichnisdateien und alles andere auf der Karte, damit die Kopie vollständig ist. Nur dort, wo die Karte bleibt, wie sie ist. Programme werden nie kopiert.")).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+extension DayChoice {
+    var title: String {
+        switch self {
+        case .all: L("Everything", "Alles")
+        case .last: L("Newest day", "Neuester Tag")
+        case .today: L("Today", "Heute")
+        }
+    }
+}
+
+/// Which recordings a template takes.
+struct DayChips: View {
+    @Binding var profile: Profile
+    var small = false
+    /// Set for one import, where certain days can be picked too.
+    var session: CardSession?
+    private var height: CGFloat { small ? 34 : 44 }
+    private var picking: Bool { session?.pickedDays != nil }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: small ? 8 : 12) {
+            Flow(gap: 8) {
+                ForEach(DayChoice.allCases) { d in
+                    let on = !picking && profile.days == d
+                    Button(d.title) { session?.pickedDays = nil; profile.days = d }.buttonStyle(Chip(on: on, height: height)).fixedSize().accessibilityAddTraits(on ? .isSelected : [])
+                }
+                if let session {
+                    Button(L("Certain days", "Bestimmte Tage")) { if !picking { session.pickedDays = Set(session.days.suffix(1).map(\.day)) } }
+                        .buttonStyle(Chip(on: picking, height: height)).fixedSize().accessibilityAddTraits(picking ? .isSelected : [])
+                }
+            }
+            if let session, let picked = session.pickedDays {
+                Flow(gap: 6) {
+                    ForEach(session.days.reversed().prefix(small ? 24 : 100), id: \.day) { d in
+                        let on = picked.contains(d.day)
+                        Button("\(name(d.day, session.days.map(\.day))) (\(d.files))") { if on { session.pickedDays?.remove(d.day) } else { session.pickedDays?.insert(d.day) } }
+                            .buttonStyle(Chip(on: on, height: 30)).fixedSize().accessibilityAddTraits(on ? .isSelected : []).accessibilityHint(files(d.files))
+                    }
+                }
+            }
+            // The small window has no room for a switch that does nothing.
+            if !small || session?.protectedFiles != 0 || profile.onlyProtected {
+                Toggle(isOn: $profile.onlyProtected) {
+                    Text(L("Only protected recordings", "Nur geschützte Aufnahmen")).font(.lexend(small ? 13 : 15))
+                    Hint(hint).fixedSize(horizontal: false, vertical: true)
+                }.disabled(session?.protectedFiles == 0 && !profile.onlyProtected)
+            }
+        }
+    }
+
+    private var hint: String {
+        guard let n = session?.protectedFiles else { return L("Those you marked with the lock button of the camera.", "Die du an der Kamera mit der Schutztaste (Schlüsselsymbol) markiert hast.") }
+        return n == 0 ? L("Nothing on this card was protected in the camera.", "Auf dieser Karte ist nichts in der Kamera geschützt.") : L("\(files(n)) on this card, marked with the lock button of the camera.", "\(files(n)) auf dieser Karte, markiert mit der Schutztaste der Kamera.")
+    }
+
+    /// The year only matters if there are several.
+    private func name(_ day: String, _ all: [String]) -> String {
+        let p = day.split(separator: "-").map(String.init)
+        guard p.count == 3 else { return day }
+        let years = Set(all.map { $0.prefix(4) }).count > 1
+        return isGerman ? "\(p[2]).\(p[1])." + (years ? p[0] : "") : years ? day : "\(p[1])/\(p[2])"
+    }
+}
+
+/// What this one import takes from the card.
+struct ChoiceField: View {
+    @Bindable var session: CardSession
+    var small = false
+    var body: some View { DayChips(profile: $session.job, small: small, session: session) }
+}
+
+/// Why originals stay although they were copied.
+func protectedStays(_ n: Int) -> String {
+    L("\(files(n)) \(n == 1 ? "stays" : "stay") on the card, because the recording was protected in the camera.", n == 1 ? "1 Datei bleibt auf der Karte, weil die Aufnahme in der Kamera geschützt wurde." : "\(n) Dateien bleiben auf der Karte, weil die Aufnahmen in der Kamera geschützt wurden.")
 }
 
 /// Files that are already there, and the way to import them anyway.
@@ -470,7 +626,7 @@ struct KnownNote: View {
     /// The large window has the button next to the card.
     var hideButton = false
     var body: some View {
-        if !session.skipped.isEmpty, let total = session.contents?.files.filter(session.job.includes).count {
+        if !session.skipped.isEmpty, let total = session.wanted?.files.filter(session.job.includes).count {
             VStack(alignment: .leading, spacing: 8) {
                 Notice(text: text(total), icon: "checkmark.circle.fill").help(session.skipped.values.min() ?? "")
                 if !hideButton { Button(session.newFiles == 0 ? L("Import Anyway", "Trotzdem importieren") : L("Copy Existing Ones Again", "Vorhandene noch einmal kopieren")) { Task { await session.start(again: true) } }.buttonStyle(SideButton(height: 36))

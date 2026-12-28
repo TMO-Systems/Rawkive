@@ -1012,6 +1012,151 @@ final class Sandbox {
     }
 }
 
+/// Parts of a card.
+@Suite struct Choosing {
+    /// Three days, one picture protected in the camera.
+    private func card() throws -> Sandbox {
+        let s = try Sandbox()
+        for (day, n) in [(1, 1), (2, 2), (3, 3)] { for i in 0..<n { for e in ["ARW", "JPG"] {
+            let u = try s.put("DCIM/100MSDCF/D\(day)_\(i).\(e)")
+            try FileManager.default.setAttributes([.modificationDate: DateComponents(calendar: Calendar(identifier: .gregorian), year: 2026, month: 5, day: day, hour: 23, minute: 30).date!], ofItemAtPath: u.path)
+        } } }
+        try s.put("PRIVATE/DATABASE/DATABASE.BIN"); try s.put("PRIVATE/SONY/SONYCARD.IND"); try s.put("PRIVATE/M4ROOT/MEDIAPRO.XML"); try s.put("notes.xyz"); try s.put("evil.command")
+        #expect(chflags(s.card.appendingPathComponent("DCIM/100MSDCF/D2_1.JPG").path, UInt32(UF_IMMUTABLE)) == 0)
+        return s
+    }
+    private func unlock(_ s: Sandbox) { chflags(s.card.appendingPathComponent("DCIM/100MSDCF/D2_1.JPG").path, 0) }
+    private func names(_ c: CardContents) -> [String] { c.files.map(\.name).sorted() }
+
+    @Test func daysAndProtection() throws {
+        let s = try card(); defer { unlock(s) }
+        let c = try CardScanner.scan(s.card)
+        var p = s.profile()
+        #expect(c.days(p).map(\.day) == ["2026-05-01", "2026-05-02", "2026-05-03"] && c.days(p).map(\.files) == [2, 4, 6])
+        #expect(c.chosen(p).files.count == c.files.count)
+        p.days = .last
+        #expect(names(c.chosen(p)) == ["D3_0.ARW", "D3_0.JPG", "D3_1.ARW", "D3_1.JPG", "D3_2.ARW", "D3_2.JPG"])
+        p.days = .today
+        #expect(c.chosen(p).files.isEmpty)
+        #expect(names(c.chosen(p, today: DateComponents(calendar: Calendar(identifier: .gregorian), year: 2026, month: 5, day: 1, hour: 8).date!)) == ["D1_0.ARW", "D1_0.JPG"])
+        // The RAW goes along although only the JPG is protected.
+        p.days = .all; p.onlyProtected = true
+        #expect(names(c.chosen(p)) == ["D2_1.ARW", "D2_1.JPG"] && c.days(p).map(\.day) == ["2026-05-02"])
+        // The newest day with a protected picture, not the newest day.
+        p.days = .last
+        #expect(names(c.chosen(p)) == ["D2_1.ARW", "D2_1.JPG"])
+        p.onlyProtected = false
+        #expect(names(c.chosen(p, days: ["2026-05-01", "2026-05-02"])).count == 6 && c.chosen(p, days: []).files.isEmpty)
+    }
+
+    @Test func onlyWhatWasImportedMayGo() throws {
+        let s = try card(); defer { unlock(s) }
+        var p = s.profile(); p.wholeCard = true
+        let c = try CardScanner.scan(s.card)
+        func go(_ days: Set<String>?) throws -> [String] {
+            let plan = try PathPlanner(profile: p, project: "A", device: .camera, cardID: "C", fallbackDeviceName: "K").plan(c.chosen(p, days: days))
+            let r = CopyEngine().run(plan, cancel: CancelToken()) { _ in }
+            #expect(r.isComplete)
+            return CardCleaner.removable(after: r, plan: plan).map(\.source.name).sorted()
+        }
+        #expect(try go(["2026-05-01"]) == ["D1_0.ARW", "D1_0.JPG"])
+        // D2_1 is protected, so both of its files stay.
+        #expect(try go(["2026-05-02"]) == ["D2_0.ARW", "D2_0.JPG"])
+        p.layout = .card
+        let all = try go(nil)
+        #expect(!all.contains { $0.hasPrefix("D2_1") || $0.hasSuffix("BIN") || $0.hasSuffix("IND") || $0.hasSuffix("xyz") } && all.contains("D3_0.ARW"))
+        // The same after a comparison.
+        let compared = try CardCleaner.compare(c, with: [s.target], cancel: CancelToken()) { _ in }
+        #expect(compared.protected == 2 && !compared.removable.contains { $0.source.name.hasPrefix("D2_1") } && !compared.removable(cloud: true).contains { $0.source.name.hasPrefix("D2_1") } && !compared.removable.isEmpty)
+    }
+
+    private func planner(_ p: Profile, _ project: String = "Hochzeit", card: String = "SONY_A") -> PathPlanner {
+        var x = PathPlanner(profile: p, project: project, device: .camera, cardID: "C", fallbackDeviceName: "K"); x.cardName = card; return x
+    }
+    private func copy(_ s: Sandbox, _ p: Profile, card: String = "SONY_A") throws -> CopyResult {
+        CopyEngine().run(try planner(p, card: card).plan(CardScanner.scan(s.card).chosen(p)), cancel: CancelToken()) { _ in }
+    }
+
+    @Test func theCardStaysAsItIs() throws {
+        let s = try card(); defer { unlock(s) }
+        var p = s.profile(); p.layout = .card; p.renameEnabled = true
+        p.places = [Place(categories: [.raw], path: s.base.appendingPathComponent("raw").path)]
+        let r = try copy(s, p)
+        #expect(r.isComplete)
+        for f in ["DCIM/100MSDCF/D1_0.ARW", "DCIM/100MSDCF/D2_1.JPG", "PRIVATE/DATABASE/DATABASE.BIN", "PRIVATE/SONY/SONYCARD.IND", "PRIVATE/M4ROOT/MEDIAPRO.XML", "notes.xyz"] { #expect(s.has("Hochzeit/SONY_A/" + f), "\(f)") }
+        // Nothing that could be run comes from a card, no folders for types, and nothing outside.
+        #expect(!s.has("Hochzeit/SONY_A/evil.command") && !s.has("Hochzeit/RAW") && !s.has("raw", in: s.base))
+        #expect(try planner(p).emptyFolders(planner(p).plan(CardScanner.scan(s.card))).isEmpty)
+        // Copies are not locked, or nobody could tidy up the project.
+        #expect(FileManager.default.isDeletableFile(atPath: s.target.appendingPathComponent("Hochzeit/SONY_A/DCIM/100MSDCF/D2_1.JPG").path))
+
+        // Again, with a list of clips that the camera has changed: the same folder, and nothing is lost.
+        try s.put("PRIVATE/M4ROOT/MEDIAPRO.XML", "a longer list of clips"); try s.put("DCIM/100MSDCF/D4_0.JPG")
+        let again = try copy(s, p)
+        #expect(again.isComplete && again.copied == 2 && s.has("Hochzeit/SONY_A/DCIM/100MSDCF/D4_0.JPG") && s.has("Hochzeit/SONY_A/PRIVATE/M4ROOT/MEDIAPRO_2.XML") && !s.has("Hochzeit/SONY_A 2"))
+
+        // Without those files.
+        p.wholeCard = false
+        let plan = try planner(p, "Ohne").plan(CardScanner.scan(s.card).chosen(p))
+        #expect(!plan.flatMap(\.files).contains { $0.file.isExtra })
+    }
+
+    @Test func cardsWithoutAFolderOfTheirOwnNeverMix() throws {
+        let s = try Sandbox(), t = try Sandbox()
+        try s.put("DCIM/A.JPG", "one"); try t.put("DCIM/B.JPG", "two"); try t.put("DCIM/A.JPG", "another picture")
+        var p = s.profile(); p.layout = .card; p.cardFolder = false
+        #expect(try copy(s, p).isComplete && s.has("Hochzeit/DCIM/A.JPG"))
+        #expect(try copy(t, p, card: "SONY_B").isComplete)
+        #expect(s.has("Hochzeit/SONY_B/DCIM/A.JPG") && s.has("Hochzeit/SONY_B/DCIM/B.JPG") && !s.has("Hochzeit/DCIM/B.JPG"))
+        #expect(s.text("Hochzeit/DCIM/A.JPG") == "one")
+    }
+
+    @Test func backupsOfTheWholeCard() throws {
+        let s = try card(); defer { unlock(s) }
+        let one = s.base.appendingPathComponent("one"), two = s.base.appendingPathComponent("two"), sorted = s.base.appendingPathComponent("sorted")
+        var p = s.profile()
+        p.backups = [BackupPlace(path: sorted.path), BackupPlace(path: one.path, layout: .card), BackupPlace(path: two.path, layout: .card)]
+        let c = try CardScanner.scan(s.card).chosen(p), x = planner(p), plan = try x.plan(c), extra = x.extras(c, for: plan)
+        #expect(extra.count == 3 && c.unknownFiles == ["evil.command"])
+        var r = CopyEngine().run(plan, cancel: CancelToken()) { _ in }
+        let before = r.copied
+        r.add(extras: CopyEngine().run(extra, cancel: CancelToken()) { _ in }, place: one.path)
+        #expect(r.isComplete && r.copied == before + 3)
+        for b in [one, two] { #expect(s.has("Hochzeit/SONY_A/PRIVATE/DATABASE/DATABASE.BIN", in: b) && s.has("Hochzeit/SONY_A/DCIM/100MSDCF/D1_0.JPG", in: b)) }
+        #expect(!s.allTargetFiles().contains { $0.hasSuffix(".BIN") } && !s.has("Hochzeit/SONY_A", in: sorted))
+        // A drive that takes nothing is a problem of the backup and not of the main place.
+        try FileManager.default.removeItem(at: one); try s.put("one", "a file", in: s.base)
+        var broken = CopyResult(); broken.add(extras: CopyEngine().run(extra, cancel: CancelToken()) { _ in }, place: one.path)
+        #expect(!broken.isComplete && broken.mainFailures == 0 && broken.backupFailures(one.path) == 3)
+        // Part of a card has no use for them.
+        p.days = .last
+        #expect(try x.extras(CardScanner.scan(s.card).chosen(p), for: plan).isEmpty)
+        // The main place like the card, and a backup like the project: both look the same.
+        p = s.profile(); p.layout = .card; p.backups = [BackupPlace(path: sorted.path)]
+        #expect(try copy(s, p).isComplete && s.has("Hochzeit/SONY_A/PRIVATE/SONY/SONYCARD.IND", in: sorted) && s.has("Hochzeit/SONY_A/DCIM/100MSDCF/D1_0.JPG", in: sorted))
+    }
+
+    @Test func templatesKeepTheirChoice() throws {
+        var p = Profile(name: "A"); p.layout = .card; p.cardFolder = false; p.wholeCard = false; p.days = .last; p.onlyProtected = true
+        #expect(try JSONDecoder().decode(Profile.self, from: JSONEncoder().encode(p)) == p)
+        let old = try JSONDecoder().decode(Profile.self, from: Data(#"{"name":"Alt","basePath":"/A"}"#.utf8))
+        #expect(old.layout == .project && old.cardFolder && old.wholeCard && old.days == .all && !old.onlyProtected && !old.isPartial)
+        // A shared file must not leave out recordings unnoticed.
+        var q = old; q.days = .last
+        let a = SharedConfig(settings: AppSettings(), profiles: [old]), b = SharedConfig(settings: AppSettings(), profiles: [q])
+        #expect(SharedConfig.risks(from: a, to: b) == [.partial(template: "Alt")] && SharedConfig.risks(from: b, to: b).isEmpty)
+    }
+
+    @Test func rulesForDevicesStillApply() throws {
+        let s = try Sandbox(); try s.put("DCIM/A.JPG"); try s.put("DCIM/B.MP4")
+        var p = s.profile(); p.layout = .card; p.mode = .rules
+        let drone = s.base.appendingPathComponent("drone")
+        // The first rule is for one type only and would split the card.
+        p.rules = [DestinationRule(category: .video, path: s.base.appendingPathComponent("video").path), DestinationRule(device: .camera, path: drone.path)]
+        #expect(try copy(s, p).isComplete && s.has("Hochzeit/SONY_A/DCIM/A.JPG", in: drone) && s.has("Hochzeit/SONY_A/DCIM/B.MP4", in: drone) && !s.has("video", in: s.base))
+    }
+}
+
 /// Files that belong to no recording, and small versions that cameras make for themselves.
 @Suite struct Companions {
     private func template(_ s: Sandbox, rest: Bool = false) -> Profile {

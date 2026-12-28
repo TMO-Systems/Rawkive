@@ -49,11 +49,13 @@
 **Deine Ordnung**
 - Sortiert nach Projekt, Datum, Kamera und Dateityp. Die Ordner baust du als Baum, mit Platzhaltern und Nummern, die von selbst weiterzählen.
 - Schickt Dateitypen, Geräte oder Karten an eigene Orte.
+- Oder lässt die Karte, wie sie ist: gleiche Ordner, gleiche Namen, auch mit den kleinen Dateien, die die Kamera für sich selbst anlegt.
 - Jede Einstellung lässt sich für einen einzelnen Import ändern.
 
 **Weniger Arbeit**
 - Erkennt das Gerät und lädt die passende Vorlage.
 - Überspringt, was schon da ist.
+- Importiert auf Wunsch nur einen Teil: bestimmte Tage, den neuesten Tag oder die Aufnahmen, die du in der Kamera geschützt hast. Was zurückbleibt, wird nie gelöscht, und Rawkive weist dich darauf hin.
 - Hält zusammen, was zusammengehört: RAW + JPG, Flugdaten, Vorschauen und beide Linsen einer 360°-Aufnahme.
 - Lässt auf Wunsch die Vorschaubilder oder Vorschauvideos der Kamera weg.
 - Arbeitet mehrere Karten nacheinander ab und wartet auf Wunsch im Hintergrund.

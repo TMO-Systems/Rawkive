@@ -24,10 +24,12 @@ public struct CompareResult: Sendable {
     public var unreadable: [String] = []
 
     /// Files that may go: every recording of their group has a verified copy.
-    public var removable: [VerifiedPair] { groups.filter { $0.status == .present }.flatMap(\.found) }
+    public var removable: [VerifiedPair] { groups.filter { $0.status == .present && !$0.group.isProtected }.flatMap(\.found) }
+    /// Files that stay because they were protected in the camera.
+    public var protected: Int { groups.filter { $0.status != .missing && $0.group.isProtected }.reduce(0) { $0 + $1.group.files.count } }
     /// - Parameter cloud: also files whose copy is only in the cloud, if the user accepts that.
     public func removable(cloud: Bool) -> [VerifiedPair] {
-        cloud ? groups.flatMap { !$0.withCloud.isEmpty ? $0.withCloud : $0.status == .present ? $0.found : [] } : removable
+        cloud ? groups.filter { !$0.group.isProtected }.flatMap { !$0.withCloud.isEmpty ? $0.withCloud : $0.status == .present ? $0.found : [] } : removable
     }
 }
 
@@ -148,6 +150,8 @@ public enum CardCleaner {
     public static func removable(after copy: CopyResult, plan: [PlannedGroup]) -> [VerifiedPair] {
         let pairs = Dictionary((copy.verified + copy.accepted).map { ($0.source.id, $0) }, uniquingKeysWith: { a, _ in a })
         return plan.flatMap { planned -> [VerifiedPair] in
+            // The user protected it in the camera, so nothing of it goes. The camera needs its own files.
+            if planned.group.isProtected || planned.files.contains(where: \.file.isExtra) { return [] }
             let found = planned.files.compactMap { pairs[$0.file.id] }
             let ids = Set(found.map(\.source.id))
             let complete = found.count == planned.files.count && planned.group.primaries.allSatisfy { ids.contains($0.id) }

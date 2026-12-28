@@ -4,8 +4,8 @@ import Foundation
 public struct SharedConfig: Codable, Equatable, Sendable {
     /// Suggested name. The user can choose any other.
     public static let fileName = "Rawkive-Config.json"
-    /// 2: folders are a tree. 3: numbered folders. 4: recorders and second copies. 5: any number of backups.
-    static let currentVersion = 5
+    /// 2: folders are a tree. 3: numbered folders. 4: recorders and second copies. 5: any number of backups. 6: parts of a card, and cards that stay as they are.
+    static let currentVersion = 6
 
     public var version = SharedConfig.currentVersion
     public var settings: AppSettings
@@ -80,7 +80,7 @@ public struct SharedConfig: Codable, Equatable, Sendable {
 
     /// Changes that decide about the safety of recordings. A shared file must not make them unnoticed.
     public enum Risk: Equatable, Sendable {
-        case destination(template: String, path: String), backup(template: String, path: String), deletes(template: String), deletesInCloud(template: String), starts(template: String), unchecked(template: String), noBackup(template: String, path: String), leavesOut(template: String, types: String), copiesRightAway
+        case partial(template: String), destination(template: String, path: String), backup(template: String, path: String), deletes(template: String), deletesInCloud(template: String), starts(template: String), unchecked(template: String), noBackup(template: String, path: String), leavesOut(template: String, types: String), copiesRightAway
     }
 
     public static func risks(from mine: SharedConfig, to new: SharedConfig) -> [Risk] {
@@ -94,6 +94,7 @@ public struct SharedConfig: Codable, Equatable, Sendable {
             for path in p.destinations where seen.insert(path).inserted { result.append(p.backups.contains { $0.path == path } ? .backup(template: p.name, path: path) : .destination(template: p.name, path: path)) }
             if p.deleteAfterCopy, old?.deleteAfterCopy != true { result.append(.deletes(template: p.name)) }
             if p.deleteInCloud, old?.deleteInCloud != true { result.append(.deletesInCloud(template: p.name)) }
+            if p.isPartial, old.map({ $0.days != p.days || $0.onlyProtected != p.onlyProtected }) ?? true { result.append(.partial(template: p.name)) }
             if p.startImmediately, old?.startImmediately != true { result.append(.starts(template: p.name)) }
             if !p.verifyCopies, old?.verifyCopies != false { result.append(.unchecked(template: p.name)) }
             var kept = Set(p.backups.map(\.path))
@@ -105,7 +106,7 @@ public struct SharedConfig: Codable, Equatable, Sendable {
         }
         if new.settings.insertAction == .copy, mine.settings.insertAction != .copy { result.append(.copiesRightAway) }
         // What deletes comes first.
-        func weight(_ r: Risk) -> Int { switch r { case .deletes, .deletesInCloud: 0; case .unchecked, .noBackup, .leavesOut: 1; default: 2 } }
+        func weight(_ r: Risk) -> Int { switch r { case .deletes, .deletesInCloud: 0; case .unchecked, .noBackup, .leavesOut, .partial: 1; default: 2 } }
         return result.enumerated().sorted { (weight($0.element), $0.offset) < (weight($1.element), $1.offset) }.map(\.element)
     }
 

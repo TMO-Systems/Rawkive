@@ -135,6 +135,15 @@ public struct Profile: Codable, Hashable, Identifiable, Sendable {
     /// Reads every copy back and compares it. Deleting always does that.
     public var verifyCopies = true
     public var startImmediately = false
+    /// How the main place is sorted. Like the card means: folders and names stay, and type folders, tabs and new names do not apply.
+    public var layout = BackupPlace.Layout.project
+    /// Every card gets a folder of its own in the project. Only matters if the main place looks like the card.
+    public var cardFolder = true
+    /// Also takes unknown files and those the camera makes for itself, wherever the card stays as it is.
+    public var wholeCard = true
+    public var days = DayChoice.all
+    /// Only recordings that were protected in the camera.
+    public var onlyProtected = false
 
     public init(name: String, folders: [FolderNode] = []) {
         self.name = name; self.folders = folders
@@ -144,6 +153,7 @@ public struct Profile: Codable, Hashable, Identifiable, Sendable {
         case id, name, autoDevices, mode, basePath, categoryPaths, rules, cardPaths, folders
         case categories, excludedExtensions, skipKnown, skipAnywhere, renameEnabled, renamePattern, deleteAfterCopy, deleteInCloud, ejectAfterCopy
         case places, verifyCopies, startImmediately, skipPreviews, skipThumbnails, backups, backupOrder
+        case layout, cardFolder, wholeCard, days, onlyProtected
     }
     /// Up to 0.20 there was one second copy.
     private enum OldKeys: String, CodingKey { case secondPath }
@@ -166,6 +176,8 @@ public struct Profile: Codable, Hashable, Identifiable, Sendable {
         skipPreviews = try get(.skipPreviews, skipPreviews)
         // Up to 0.21 one switch was for both.
         skipThumbnails = try get(.skipThumbnails, skipPreviews); backupOrder = try get(.backupOrder, backupOrder)
+        layout = try get(.layout, layout); cardFolder = try get(.cardFolder, cardFolder); wholeCard = try get(.wholeCard, wholeCard)
+        days = try get(.days, days); onlyProtected = try get(.onlyProtected, onlyProtected)
         if let all = try c.decodeIfPresent([BackupPlace].self, forKey: .backups) { backups = all }
         else if let old = try decoder.container(keyedBy: OldKeys.self).decodeIfPresent(String.self, forKey: .secondPath), !old.isEmpty {
             // The same file has to give the same template every time it is read.
@@ -198,15 +210,17 @@ public struct Profile: Codable, Hashable, Identifiable, Sendable {
         set { basePath = newValue.path; folders = newValue.folders }
     }
 
-    public func place(for category: MediaCategory) -> Place { places.first { $0.categories.contains(category) } ?? main }
+    public func place(for category: MediaCategory) -> Place { layout == .card ? main : places.first { $0.categories.contains(category) } ?? main }
 
     public func includes(_ file: MediaFile) -> Bool {
-        categories.contains(file.category) && !excludedExtensions.contains(file.ext) && !(skipPreviews && file.isProxy) && !(skipThumbnails && file.isThumbnail)
+        if file.isExtra { return !excludedExtensions.contains(file.ext) }
+        return categories.contains(file.category) && !excludedExtensions.contains(file.ext) && !(skipPreviews && file.isProxy) && !(skipThumbnails && file.isThumbnail)
     }
 
     /// The type whose place takes files that belong to no recording, such as the list of clips on a Sony card.
     /// Without a project in the main place they follow the recordings, so they do not pile up outside of all projects.
     func strayGuide(_ contents: CardContents) -> MediaCategory {
+        if layout == .card { return .sidecar }
         if !basePath.isEmpty, main.project != nil || main.folders.path(\.takesRest) != nil { return .sidecar }
         let found = MediaCategory.recordings.filter { c in contents.groups.contains { $0.files.contains { $0.category == c && includes($0) } } }
         return found.first { place(for: $0).project != nil } ?? (basePath.isEmpty ? found.first : nil) ?? .sidecar
@@ -214,7 +228,9 @@ public struct Profile: Codable, Hashable, Identifiable, Sendable {
 
     /// The main folder for a file, before subfolders. Nil if none is set.
     public func root(for category: MediaCategory, device: DeviceKind, cardID: String) -> URL? {
-        let own = places.first { $0.categories.contains(category) }?.path ?? ""
+        // A card that stays as it is cannot be split by type.
+        let whole = layout == .card
+        let own = whole ? "" : places.first { $0.categories.contains(category) }?.path ?? ""
         if !own.isEmpty { return URL(fileURLWithPath: own, isDirectory: true) }
         var path = ""
         switch mode {
@@ -222,7 +238,7 @@ public struct Profile: Codable, Hashable, Identifiable, Sendable {
         case .perCategory: path = categoryPaths[category.rawValue] ?? ""
         case .rules:
             path = rules.first {
-                !$0.path.isEmpty && ($0.category == nil || $0.category == category) && ($0.device == nil || $0.device == device)
+                !$0.path.isEmpty && ($0.category == nil || !whole && $0.category == category) && ($0.device == nil || $0.device == device)
             }?.path ?? ""
         case .perCard: path = cardPaths[cardID] ?? ""
         }

@@ -59,14 +59,14 @@ public enum CardScanner {
 
     public static func scan(_ root: URL, custom: [String: MediaCategory] = [:], cancel: CancelToken = CancelToken()) throws -> CardContents {
         let root = root.canonical
-        let keys: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey]
+        let keys: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey, .isUserImmutableKey]
         var unreadable: [String] = []
         guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys, options: [], errorHandler: { url, _ in
             if !skippedFolders.contains(url.lastPathComponent), !url.lastPathComponent.hasPrefix(".") { unreadable.append(url.path) }
             return true
         }) else { throw CocoaError(.fileReadUnknown) }
 
-        var files: [MediaFile] = []
+        var files: [MediaFile] = [], extras: [MediaFile] = []
         var unknown: [String] = []
         var ignored: [String: Int] = [:]
         // A damaged or prepared card can claim sizes that no card has.
@@ -87,15 +87,17 @@ public enum CardScanner {
             guard path.hasPrefix(prefix) else { unreadable.append(path); continue }
             let relative = String(path.dropFirst(prefix.count))
             let parents = Array(relative.split(separator: "/").map(String.init).dropLast())
+            func file(_ category: MediaCategory, key: String, extra: Bool = false) -> MediaFile {
+                MediaFile(url: url, relativePath: relative, category: category, size: Int64(values?.fileSize ?? 0), modified: values?.contentModificationDate ?? .distantPast,
+                          groupKey: key, isProtected: values?.isUserImmutable == true, isExtra: extra)
+            }
             guard let category = FileTypes.category(name: name, parents: parents, custom: custom) else {
+                if !FileTypes.programs.contains(url.pathExtension.lowercased()), Int64(values?.fileSize ?? 0) <= most { extras.append(file(.sidecar, key: "extra/" + relative, extra: true)) }
                 if FileTypes.isHousekeeping(name) { ignored[url.pathExtension.lowercased(), default: 0] += 1 } else { unknown.append(relative) }
                 continue
             }
             guard Int64(values?.fileSize ?? 0) <= most else { unreadable.append(path); continue }
-            files.append(MediaFile(url: url, relativePath: relative, category: category,
-                                   size: Int64(values?.fileSize ?? 0),
-                                   modified: values?.contentModificationDate ?? .distantPast,
-                                   groupKey: FileTypes.groupKey(relativePath: relative)))
+            files.append(file(category, key: FileTypes.groupKey(relativePath: relative)))
         }
 
         var groups: [MediaGroup] = []
@@ -118,7 +120,7 @@ public enum CardScanner {
         let model = goProModel(root) ?? mostCommon(groups.compactMap(\.camera))
         let device = detectDevice(files: files, model: model)
         for i in groups.indices where groups[i].camera == nil { groups[i].camera = model }
-        return CardContents(root: root, groups: groups, unknownFiles: unknown.sorted(), device: device, model: model, unreadable: unreadable, ignored: ignored)
+        return CardContents(root: root, groups: groups, unknownFiles: unknown.sorted(), device: device, model: model, unreadable: unreadable, ignored: ignored, extras: extras.sorted { $0.relativePath < $1.relativePath })
     }
 
     /// Some cameras keep the small versions far away from the recording, such as DJI in "MISC/THM". The name tells where they belong, unless several recordings share it.

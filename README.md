@@ -49,11 +49,13 @@
 **Your order**
 - Sorts by project, date, camera and file type. You build the folders as a tree, with placeholders and numbers that count up by themselves.
 - Sends certain file types, devices or cards to folders of their own.
+- Or leaves the card as it is: same folders, same names, including the small files the camera makes for itself.
 - Every setting can be changed for a single import.
 
 **Less work**
 - Recognizes the device and loads the matching template.
 - Skips what is already there.
+- Imports only a part if you like: certain days, the newest day, or the recordings you protected in the camera. What stays behind is never deleted, and Rawkive tells you about it.
 - Keeps together what belongs together: RAW + JPG, flight data, previews and both lenses of a 360° recording.
 - Leaves out the thumbnails or preview videos of the camera if you like.
 - Takes several cards one after the other and waits in the background if you like.

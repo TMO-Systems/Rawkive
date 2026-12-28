@@ -17,6 +17,8 @@ public struct PlannedFile: Sendable {
     public var backups: [BackupPlace] = []
     /// For backups that look like the card: the folder of this card in there, by the identifier of the backup.
     var cardFolders: [UUID: URL] = [:]
+    /// The main place looks like the card.
+    var isLikeCard = false
 
     /// The folder in a backup.
     public func folder(in backup: BackupPlace) -> URL {
@@ -120,7 +122,7 @@ public struct PathPlanner: Sendable {
     /// Folders of the template that stay empty, for every place files are sorted into.
     /// - Parameter backup: the same folders in a backup. None if it looks like the card.
     public func emptyFolders(_ plan: [PlannedGroup], in backup: BackupPlace? = nil) -> [URL] {
-        if backup?.layout == .card { return [] }
+        if backup?.layout == .card || profile.layout == .card { return [] }
         var seen = Set<URL>(), result: [URL] = []
         for planned in plan {
             for item in planned.files where item.file.category != .sidecar {
@@ -171,6 +173,8 @@ public struct PathPlanner: Sendable {
         }
         var result: [PlannedGroup] = []
         var number = 0
+        let whole = profile.layout == .card, all = contents.groups.filter { !$0.primaries.isEmpty }.flatMap(\.files).filter(profile.includes)
+        var cardRoots: [String: (home: URL, folder: URL)] = [:]
         let stray = profile.strayGuide(contents), first = contents.groups.first { !$0.primaries.filter(profile.includes).isEmpty }
         for group in contents.groups {
             let files = group.files.filter(profile.includes)
@@ -189,12 +193,18 @@ public struct PathPlanner: Sendable {
                     if overlaps(root.canonical.path.lowercased() + "/") { throw PlanError.backupOverlaps }
                 }
                 let place = profile.place(for: kind)
-                let route = Self.route(place.folders, category: guide.category, ext: guide.ext, own: file.ext)
+                let route = whole ? place.folders.path { $0.contains(.project) } ?? [] : Self.route(place.folders, category: guide.category, ext: guide.ext, own: file.ext)
                 // The project may be sorted by the date of the recordings, so a stray file goes by them.
                 var dated = group
-                if isStray, place.project != nil, let first { dated.date = first.date; dated.camera = first.camera }
+                if isStray || whole, place.project != nil, let first { dated.date = first.date; dated.camera = first.camera }
                 var folder = url(route, place, dated, from: root)
-                if let set = group.set { folder.appendPathComponent(set, isDirectory: true) }
+                if whole {
+                    let there = cardRoots[root.path] ?? (folder, cardFolder(in: folder, all))
+                    cardRoots[root.path] = there
+                    folder = there.folder
+                    let below = (file.relativePath as NSString).deletingLastPathComponent
+                    if !below.isEmpty { folder.appendPathComponent(below, isDirectory: true) }
+                } else if let set = group.set { folder.appendPathComponent(set, isDirectory: true) }
                 let home = route.firstIndex { $0.id == place.project?.id }.map { url(Array(route[...$0]), place, dated, from: root) } ?? root
                 // Asking once per folder is enough.
                 let target = real[folder.path] ?? folder.canonical.path
@@ -203,7 +213,8 @@ public struct PathPlanner: Sendable {
                 // A link inside the location could lead somewhere else.
                 if checked.insert(folder.path).inserted, Self.isProtected(folder) { throw PlanError.protected(folder.path) }
                 planned.append(PlannedFile(file: file, folder: folder, stem: stem(for: file, group: group, number: number), kind: kind,
-                                           route: route.map(\.id), typeFolder: label(route, place, dated, root), home: home, root: root, backups: backups))
+                                           route: route.map(\.id), typeFolder: whole ? file.relativePath.split(separator: "/").dropLast().first.map(String.init) : label(route, place, dated, root),
+                                           home: home, root: root, backups: backups, isLikeCard: whole))
             }
             // If renaming would give two parts the same name, this group keeps its original names.
             if Set(planned.map { $0.url(suffix: 0).path.lowercased() }).count < planned.count {
@@ -234,24 +245,48 @@ public struct PathPlanner: Sendable {
         return result
     }
 
+    /// Files of the camera itself for backups that look like the card, if the main place does not take them. The first of these backups is the main place of this plan.
+    /// - Parameter plan: the import they belong to.
+    public func extras(_ contents: CardContents, for plan: [PlannedGroup]) -> [PlannedGroup] {
+        guard profile.layout == .project, profile.wholeCard, let folders = plan.first?.files.first?.cardFolders else { return [] }
+        let backups = profile.backups.filter { folders[$0.id] != nil }
+        guard let main = backups.first, let home = folders[main.id] else { return [] }
+        return contents.extras.filter(profile.includes).map { file in
+            var item = PlannedFile(file: file, folder: home, stem: file.stem, home: home, root: main.url, backups: Array(backups.dropFirst()), cardFolders: folders, isLikeCard: true)
+            item.folder = item.folder(in: main)
+            return PlannedGroup(group: MediaGroup(key: file.groupKey, files: [file], date: file.modified, camera: contents.model), files: [item])
+        }
+    }
+
+    /// Where a card goes that stays as it is. Without a folder of its own it only gets one if its files do not fit to those of another card.
+    private func cardFolder(in project: URL, _ files: [MediaFile]) -> URL {
+        func fits(_ folder: URL) -> Bool {
+            guard FileManager.default.fileExists(atPath: folder.path) else { return true }
+            return files.allSatisfy { file in
+                guard let there = FileStamp(folder.appendingPathComponent(file.relativePath)) else { return true }
+                return there.size == file.size && KnownCopies.sameTime(Int(file.modified.timeIntervalSince1970), there.modifiedSeconds, exact: false)
+            }
+        }
+        if !profile.cardFolder, fits(project) { return project }
+        let card = cardTitle
+        var folder = project.appendingPathComponent(card, isDirectory: true), n = 2
+        while !fits(folder), n < 1000 { folder = project.appendingPathComponent("\(card) \(n)", isDirectory: true); n += 1 }
+        return folder
+    }
+    /// What the folder of this card is called.
+    public var cardTitle: String { Self.clean(cardName) ?? Self.clean(fallbackDeviceName) ?? "Card" }
+
     /// One folder per project and card. A card whose files do not fit to the ones already there gets a new one, so all names stay as they are.
     private func cardFolders(_ plan: [PlannedGroup], _ backups: [BackupPlace]) -> [UUID: URL] {
         let all = plan.flatMap(\.files)
         let project = all.first { $0.home != nil && $0.home != $0.root }?.home?.lastPathComponent ?? Self.format(today, "yyyy-MM-dd")
-        let card = Self.clean(cardName) ?? Self.clean(fallbackDeviceName) ?? "Card"
+        // The camera changes files that belong to no recording, such as its list of clips. They must not split a card.
+        let recordings = plan.filter { !$0.group.primaries.isEmpty }.flatMap(\.files).map(\.file)
+        var one = self
+        one.profile.cardFolder = true
         var result: [UUID: URL] = [:]
         for b in backups where b.layout == .card {
-            let parent = b.url.appendingPathComponent(project, isDirectory: true)
-            func fits(_ folder: URL) -> Bool {
-                guard FileManager.default.fileExists(atPath: folder.path) else { return true }
-                return all.allSatisfy { item in
-                    guard let there = FileStamp(folder.appendingPathComponent(item.file.relativePath)) else { return true }
-                    return there.size == item.file.size && KnownCopies.sameTime(Int(item.file.modified.timeIntervalSince1970), there.modifiedSeconds, exact: false)
-                }
-            }
-            var folder = parent.appendingPathComponent(card, isDirectory: true), n = 2
-            while !fits(folder), n < 1000 { folder = parent.appendingPathComponent("\(card) \(n)", isDirectory: true); n += 1 }
-            result[b.id] = folder
+            result[b.id] = one.cardFolder(in: b.url.appendingPathComponent(project, isDirectory: true), recordings)
         }
         return result
     }
@@ -268,7 +303,7 @@ public struct PathPlanner: Sendable {
 
     func stem(for file: MediaFile, group: MediaGroup, number: Int) -> String {
         // Insta360 and DJI software finds the parts of a 360° recording by their original names.
-        guard profile.renameEnabled, !group.isSpherical, let lead = group.lead else { return file.stem }
+        guard profile.renameEnabled, profile.layout == .project, !group.isSpherical, let lead = group.lead else { return file.stem }
         let name = NameTemplate(profile.renamePattern, known: Self.fileTokens).render { token in
             switch token {
             case "date": Self.format(group.date, "yyyy-MM-dd")

@@ -359,6 +359,10 @@ struct ReadyView: View {
             }
             TemplatePicker(selected: session.job.id) { session.use($0) }
             VStack(alignment: .leading, spacing: 12) {
+                Heading(L("What to import?", "Was importieren?"))
+                ChoiceField(session: session)
+            }
+            VStack(alignment: .leading, spacing: 12) {
                 Heading(L("Location", "Speicherort"))
                 if let p = preview.problem {
                     Notice(text: p, icon: "exclamationmark.triangle.fill")
@@ -378,15 +382,14 @@ struct ReadyView: View {
     private var summary: String {
         guard let c = session.contents else { return "" }
         if finished {
-            let left = c.files.count - session.skipped.count + c.unknownFiles.count
+            let left = session.notChosen + session.unknownLeft
             return [session.volume.name, L("All \(session.skipped.count) files are there\(session.leavesOut ? ", except in the backup that is left out" : session.active.backups.isEmpty ? "" : ", in all places").", "Alle \(session.skipped.count) Dateien sind da\(session.leavesOut ? ", nur nicht im ausgelassenen Backup" : session.active.backups.isEmpty ? "" : ", an allen Orten").") + " " + proof,
-                    left > 0 ? L("Not part of this template: \(files(left))", "Nicht in dieser Vorlage: \(files(left))") : ""].filter { !$0.isEmpty }.joined(separator: "\n")
+                    left == 0 ? "" : session.isPart ? L("Not selected: \(files(left))", "Nicht ausgewählt: \(files(left))") : L("Not part of this template: \(files(left))", "Nicht in dieser Vorlage: \(files(left))")].filter { !$0.isEmpty }.joined(separator: "\n")
         }
         var lines = [[c.device == .unknown ? nil : c.device.title, c.model].compactMap { $0 }.joined(separator: " · "),
-                     session.checking ? L("Checking what is already there…", "Es wird geprüft, was schon da ist …") : L("\(session.newFiles) new of \(c.files.count) files, \(bytes(session.newBytes))", "\(session.newFiles) neu von \(c.files.count) Dateien, \(bytes(session.newBytes))")]
-        let left = c.files.filter { !session.job.includes($0) }.count
-        if left > 0 { lines.append(L("Not part of this template: \(files(left))", "Nicht in dieser Vorlage: \(files(left))")) }
-        if !c.unknownFiles.isEmpty { lines.append(L("Unknown, stays on the card: \(files(c.unknownFiles.count))", "Unbekannt, bleibt auf der Karte: \(files(c.unknownFiles.count))")) }
+                     session.checking ? L("Checking what is already there…", "Es wird geprüft, was schon da ist …") : L("\(session.newFiles) new of \(session.total) files, \(bytes(session.newBytes))", "\(session.newFiles) neu von \(session.total) Dateien, \(bytes(session.newBytes))")]
+        if session.notChosen > 0 { lines.append(session.notChosenText) }
+        if session.unknownLeft > 0 { lines.append(L("Unknown, stays on the card: \(files(session.unknownLeft))", "Unbekannt, bleibt auf der Karte: \(files(session.unknownLeft))")) }
         return lines.filter { !$0.isEmpty }.joined(separator: "\n")
     }
 }
@@ -643,6 +646,7 @@ struct AfterNotes: View {
         }
         if let note = session.sourceNote(result) { Notice(text: note, icon: "arrow.triangle.2.circlepath") }
         if result.cloudOnly > 0 { Notice(text: cloudKeeps(result.cloudOnly, allowed: session.job.deleteInCloud), icon: "icloud") }
+        if session.deletion != nil, session.keptProtected > 0 { Notice(text: protectedStays(session.keptProtected), icon: "lock.fill") }
         if session.deletion != nil, session.deletedUnread > 0 {
             let n = session.deletedUnread
             Notice(text: L("\(files(n)) deleted whose copy is only in the cloud. As you chose, that copy was not checked.", n == 1 ? "1 Original wurde gelöscht, dessen Kopie nur in der Cloud liegt. Die Kopie wurde nicht geprüft, wie von dir gewählt." : "\(n) Originale wurden gelöscht, deren Kopie nur in der Cloud liegt. Die Kopien wurden nicht geprüft, wie von dir gewählt."), icon: "icloud")

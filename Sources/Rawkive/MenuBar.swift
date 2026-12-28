@@ -322,7 +322,11 @@ struct CardPanelView: View {
                 SelectField(text: session.job.name, height: 38) { ForEach(model.profiles) { p in Button(p.name) { session.use(p) } } }.accessibilityLabel(L("Template", "Vorlage")).accessibilityValue(session.job.name)
             }
             UnreadableNote(session: session)
-            if session.leftBehind > 0 { Text(L("Not part of this template: \(files(session.leftBehind))", "Nicht in dieser Vorlage: \(files(session.leftBehind))")).font(.lexend(13)).foregroundStyle(Theme.accent) }
+            VStack(alignment: .leading, spacing: 7) {
+                Text(L("What to import?", "Was importieren?")).font(.lexend(13, .medium))
+                ChoiceField(session: session, small: true)
+            }
+            if session.leftBehind > 0, session.missingInCard == 0 { Text(session.isPart ? L("Not selected: \(files(session.leftBehind))", "Nicht ausgewählt: \(files(session.leftBehind))") : L("Not part of this template: \(files(session.leftBehind))", "Nicht in dieser Vorlage: \(files(session.leftBehind))")).font(.lexend(13)).foregroundStyle(Theme.accent) }
             RunEditor(session: session, small: true, room: room)
             if let p = preview.problem { Notice(text: p, icon: "exclamationmark.triangle.fill") }
             else { KnownNote(session: session) }

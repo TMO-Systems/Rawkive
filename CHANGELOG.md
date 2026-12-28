@@ -4,6 +4,11 @@ What changes for users. Dates are year-month-day.
 
 ## Unreleased
 
+- Import only a part of a card: certain days, the newest day, today, or only recordings that were protected in the camera. Templates can have a default, and every import can change it
+- Templates can leave a card as it is at the main place, with the same folders and names. Every card gets a folder of its own if you like
+- Backups with the folders of the card now include the small files the camera makes for itself, so the copy is complete. This can be turned off in the template
+- Originals that were protected in the camera always stay on the card, together with the files that belong to them
+- Macs that share a config file all need this version, older ones no longer read it
 - The hand-over to Lightroom Classic is gone. Importing the project folder in Lightroom is quicker and offers more. Templates stay, and Rawkive removes its plug-in by itself
 
 ## 0.21.3 (2026-12-28)

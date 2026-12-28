@@ -124,6 +124,16 @@ public struct CopyResult: Sendable {
     /// Where backups were read from.
     public var backupOrigins: Set<Origin> = []
     public var isComplete: Bool { failures.isEmpty && !cancelled && unreadable.isEmpty }
+
+    /// Adds the files of the camera itself, which only backups get.
+    /// - Parameter place: the first of these backups.
+    public mutating func add(extras r: CopyResult, place: String) {
+        copied += r.copied; copiedBytes += r.copiedBytes; folders.formUnion(r.folders)
+        failures += r.failures.map { $0.isBackup ? $0 : FileFailure(path: $0.path, reason: FileFailure.backup + $0.reason, place: place) }
+        verified += r.verified; fingerprints += r.fingerprints
+        copies.merge(r.copies) { $0 + $1 }
+        cancelled = cancelled || r.cancelled
+    }
     /// Files that are missing in the main place.
     public var mainFailures: Int { failures.count - failures.filter(\.isBackup).count }
     /// Files that are missing in a backup.
@@ -346,7 +356,7 @@ public struct CopyEngine: Sendable {
             return true
         }
 
-        private func looksLikeCard(_ place: Int) -> Bool { place > 0 && plan.first?.files.first?.backups[place - 1].layout == .card }
+        private func looksLikeCard(_ place: Int) -> Bool { place > 0 ? plan.first?.files.first?.backups[place - 1].layout == .card : plan.first?.files.first?.isLikeCard == true }
 
         /// Compares what an earlier import has already copied. What differs is copied again.
         private func check(_ g: Int, _ i: Int, _ places: [Int]) {

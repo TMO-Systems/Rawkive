@@ -70,6 +70,11 @@ struct TemplatesView: View {
                             Line()
                         }
                     }
+                    VStack(alignment: .leading, spacing: 12) {
+                        Heading(L("Which recordings", "Welche Aufnahmen"))
+                        DayChips(profile: p)
+                        Text(L("You can change this for every single import, and pick certain days there.", "Bei jedem einzelnen Import änderbar. Dort lassen sich auch bestimmte Tage anklicken.")).font(.lexend(13)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                    }
                     SelectionEditor(profile: p).id(id)
                 }
             }
