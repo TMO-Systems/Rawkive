@@ -159,7 +159,7 @@ final class CardSession: Identifiable {
 
     private func affectsCount(_ old: Profile) -> Bool {
         guard let contents else { return false }
-        func key(_ p: Profile) -> [AnyHashable] { [KnownCopies.roots(contents, p, cardID: volume.id), p.skipKnown, p.skipAnywhere, p.categories, p.excludedExtensions, p.skipPreviews] }
+        func key(_ p: Profile) -> [AnyHashable] { [KnownCopies.roots(contents, p, cardID: volume.id), p.skipKnown, p.skipAnywhere, p.categories, p.excludedExtensions, p.skipPreviews, p.skipThumbnails] }
         return key(old) != key(job)
     }
 

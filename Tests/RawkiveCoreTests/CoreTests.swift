@@ -790,7 +790,7 @@ final class Sandbox {
         let s = try Sandbox()
         try s.put("DCIM/DJI_1.MP4"); try s.put("DCIM/DJI_1.LRF"); try s.put("DCIM/DJI_1.SRT")
         try s.put("PRIVATE/M4ROOT/CLIP/C1.MP4"); try s.put("PRIVATE/M4ROOT/THMBNL/C1T01.JPG"); try s.put("PRIVATE/M4ROOT/CLIP/C1M01.XML")
-        var p = s.profile(); p.skipPreviews = true
+        var p = s.profile(); p.skipPreviews = true; p.skipThumbnails = true
         let (r, plan) = try s.run(p)
         #expect(Set(s.allTargetFiles().map { ($0 as NSString).lastPathComponent }) == ["DJI_1.MP4", "DJI_1.SRT", "C1.MP4", "C1M01.XML"])
         #expect(CardCleaner.removable(after: r, plan: plan).count == 4)
@@ -988,5 +988,77 @@ final class Sandbox {
         let root = try project(), job = HandOff(name: "Hochzeit", homes: [root]).lightroomJob()
         let lines = job.split(separator: "\n").map(String.init)
         #expect(lines.first == "Hochzeit" && lines.count == 4 && lines.contains { $0.hasPrefix("RAW\t") && $0.hasSuffix("/RAW/P1.ARW") })
+    }
+}
+
+/// Files that belong to no recording, and small versions that cameras make for themselves.
+@Suite struct Companions {
+    private func template(_ s: Sandbox, rest: Bool = false) -> Profile {
+        var p = s.profile()
+        p.folders = [FolderNode(name: "{date}_{project}", takesRest: rest, children: [FolderNode(name: "Video", categories: [.video])])]
+        return p
+    }
+    private func names(_ s: Sandbox) -> [String] { s.allTargetFiles().map { $0.replacing(/^[0-9-]{10}_/, with: "") }.sorted() }
+
+    @Test func nothingLandsBesideTheProject() throws {
+        let s = try Sandbox()
+        try s.put("PRIVATE/M4ROOT/CLIP/C0001.MP4"); try s.put("PRIVATE/M4ROOT/CLIP/C0001M01.XML"); try s.put("PRIVATE/M4ROOT/THMBNL/C0001T01.JPG")
+        try s.put("PRIVATE/M4ROOT/MEDIAPRO.XML"); try s.put("DCIM/A.WAV")
+        #expect(try s.run(template(s)).0.isComplete)
+        #expect(names(s) == ["Projekt/A.WAV", "Projekt/MEDIAPRO.XML", "Projekt/Video/C0001.MP4", "Projekt/Video/C0001M01.XML", "Projekt/Video/C0001T01.JPG"])
+        // A second import recognizes all of them.
+        let c = try CardScanner.scan(s.card), found = [s.target.path: try KnownCopies.search(s.target, for: c.files, card: s.card, cancel: CancelToken())]
+        #expect(try KnownCopies.skipped(c, template(s), cardID: "C", ledger: [:], found: found).count == 5)
+    }
+
+    @Test func aFolderForEverythingElseStillWins() throws {
+        let s = try Sandbox(); try s.put("DCIM/A.MP4"); try s.put("DCIM/B.WAV")
+        var p = template(s); p.folders[0].children.append(FolderNode(name: "Rest", takesRest: true))
+        _ = try s.run(p)
+        #expect(names(s) == ["Projekt/Rest/B.WAV", "Projekt/Video/A.MP4"])
+        var plain = s.profile(); plain.folders = [FolderNode(name: "Video", categories: [.video])]
+        #expect(try s.plan(plain).flatMap(\.files).map(\.folder.lastPathComponent).sorted() == [s.target.lastPathComponent, "Video"].sorted(), "Without a project the main folder is right")
+    }
+
+    @Test(arguments: [true, false]) func strayFilesFollowRecordingsWithAPlaceOfTheirOwn(_ main: Bool) throws {
+        let s = try Sandbox(), videos = s.base.appendingPathComponent("videos")
+        try s.put("PRIVATE/M4ROOT/CLIP/C0001.MP4"); try s.put("PRIVATE/M4ROOT/MEDIAPRO.XML")
+        var p = s.profile(); p.folders = []; if !main { p.basePath = "" }
+        var place = Place(); place.path = videos.path; place.categories = [.video]
+        place.folders = [FolderNode(name: "{year}", children: [FolderNode(name: "{project}", children: [FolderNode(name: "Clips", categories: [.video])])])]
+        p.places = [place]
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_500_000_000)], ofItemAtPath: s.card.appendingPathComponent("PRIVATE/M4ROOT/CLIP/C0001.MP4").path)
+        #expect(try s.run(p).0.isComplete && s.has("2017/Projekt/MEDIAPRO.XML", in: videos) && s.has("2017/Projekt/Clips/C0001.MP4", in: videos))
+    }
+
+    @Test func thumbnailsAndPreviewVideosHaveSwitchesOfTheirOwn() throws {
+        let s = try Sandbox()
+        for f in ["PRIVATE/M4ROOT/CLIP/C0001.MP4", "PRIVATE/M4ROOT/THMBNL/C0001T01.JPG", "PRIVATE/M4ROOT/SUB/C0001S03.MP4", "XDROOT/Clip/D1.MXF", "XDROOT/Thmbnl/D1T01.JPG", "XDROOT/Sub/D1S03.MP4",
+                  "DCIM/100GOPRO/GX010001.MP4", "DCIM/100GOPRO/GX010001.THM", "DCIM/100GOPRO/GL010001.LRV", "DCIM/DJI_001/DJI_0007.MP4", "DCIM/DJI_001/DJI_0007.LRF", "MISC/THM/100/DJI_0007.THM", "MISC/THM/100/DJI_0007.SCR", "DCIM/100MSDCF/DSC1.JPG"] { try s.put(f) }
+        let c = try CardScanner.scan(s.card)
+        func names(_ fits: (MediaFile) -> Bool) -> Set<String> { Set(c.files.filter(fits).map(\.name)) }
+        #expect(names(\.isThumbnail) == ["C0001T01.JPG", "D1T01.JPG", "GX010001.THM", "DJI_0007.THM", "DJI_0007.SCR"])
+        #expect(names(\.isProxy) == ["C0001S03.MP4", "D1S03.MP4", "GL010001.LRV", "DJI_0007.LRF"])
+        #expect(c.groups.first { $0.lead?.name == "DJI_0007.MP4" }?.files.count == 4 && c.groups.count == 5, "Thumbnails far away still belong to their recording")
+        var p = s.profile(); p.skipThumbnails = true
+        #expect(c.files.filter(p.includes).count == 9)
+        p.skipPreviews = true
+        #expect(Set(c.files.filter(p.includes).map(\.name)) == ["C0001.MP4", "D1.MXF", "GX010001.MP4", "DJI_0007.MP4", "DSC1.JPG"])
+    }
+
+    @Test func sharedNamesAreNotGuessed() throws {
+        let s = try Sandbox()
+        for f in ["DCIM/100/DJI_1.MP4", "DCIM/101/DJI_1.MP4", "MISC/THM/100/DJI_1.THM"] { try s.put(f) }
+        #expect(try CardScanner.scan(s.card).groups.count == 3)
+        _ = try s.run(template(s))
+        #expect(names(s).contains("Projekt/DJI_1.THM"))
+    }
+
+    @Test func theOldSwitchCountsForBoth() throws {
+        let old = try JSONDecoder().decode(Profile.self, from: Data(#"{"name":"A","skipPreviews":true}"#.utf8))
+        #expect(old.skipPreviews && old.skipThumbnails)
+        var new = Profile(name: "B"); new.skipThumbnails = true
+        let back = try JSONDecoder().decode(Profile.self, from: JSONEncoder().encode(new))
+        #expect(back.skipThumbnails && !back.skipPreviews)
     }
 }

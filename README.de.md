@@ -52,6 +52,7 @@
 - Erkennt das Gerät und lädt die passende Vorlage.
 - Überspringt, was schon da ist.
 - Hält zusammen, was zusammengehört: RAW + JPG, Flugdaten, Vorschauen und beide Linsen einer 360°-Aufnahme.
+- Lässt auf Wunsch die Vorschaubilder oder Vorschauvideos der Kamera weg.
 - Arbeitet mehrere Karten nacheinander ab und wartet auf Wunsch im Hintergrund.
 - Übergibt das fertige Projekt an Lightroom Classic oder DaVinci Resolve, so sortiert wie deine Ordner.
 - Teilt Vorlagen über eine Datei mit deinen anderen Macs, zum Beispiel in der Cloud.

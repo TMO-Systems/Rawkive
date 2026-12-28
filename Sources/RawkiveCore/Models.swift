@@ -4,6 +4,8 @@ import Foundation
 public enum MediaCategory: String, Codable, CaseIterable, Sendable, Identifiable {
     case photo, raw, video, spherical, audio, sidecar
     public var id: String { rawValue }
+    /// Everything except the sidecar files, in the order it is shown.
+    public static let recordings: [MediaCategory] = [.raw, .photo, .video, .audio, .spherical]
 }
 
 /// What kind of device recorded a card.
@@ -51,11 +53,13 @@ public struct MediaFile: Identifiable, Hashable, Sendable {
     public var name: String { url.lastPathComponent }
     public var stem: String { url.deletingPathExtension().lastPathComponent }
     public var ext: String { url.pathExtension.lowercased() }
-    /// Small versions that cameras make for their own screen or app.
-    public var isPreview: Bool {
-        guard category == .sidecar else { return false }
+    /// Small pictures that cameras make for their own screen.
+    public var isThumbnail: Bool { category == .sidecar && (["thm", "scr"].contains(ext) || isInSonyFolder("THMBNL")) }
+    /// Small versions of videos, for an app or for editing on slow computers.
+    public var isProxy: Bool { category == .sidecar && (["lrf", "lrv"].contains(ext) || isInSonyFolder("SUB") || name.uppercased().hasPrefix("LRV_")) }
+    private func isInSonyFolder(_ folder: String) -> Bool {
         let path = "/" + relativePath.uppercased()
-        return ["lrf", "lrv", "thm"].contains(ext) || path.contains("/M4ROOT/THMBNL/") || path.contains("/M4ROOT/SUB/") || name.uppercased().hasPrefix("LRV_")
+        return ["/M4ROOT/", "/XDROOT/"].contains { path.contains($0 + folder + "/") }
     }
 
     /// Name, size and time: recognises a recording again in the copy history.

@@ -118,8 +118,10 @@ public struct Profile: Codable, Hashable, Identifiable, Sendable {
     public var places: [Place] = []
     public var categories: Set<MediaCategory> = Set(MediaCategory.allCases)
     public var excludedExtensions: [String] = []
-    /// Leaves out the small preview files of the camera.
+    /// Leaves out the small preview videos of the camera.
     public var skipPreviews = false
+    /// Leaves out the small pictures that a camera makes for its own screen.
+    public var skipThumbnails = false
     /// Skips files that are already in the main folder of the template.
     public var skipKnown = true
     /// Also skips files that were only copied to another place.
@@ -143,7 +145,7 @@ public struct Profile: Codable, Hashable, Identifiable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, name, autoDevices, mode, basePath, categoryPaths, rules, cardPaths, folders
         case categories, excludedExtensions, skipKnown, skipAnywhere, renameEnabled, renamePattern, deleteAfterCopy, deleteInCloud, ejectAfterCopy
-        case places, verifyCopies, startImmediately, skipPreviews, backups, backupOrder, openIn
+        case places, verifyCopies, startImmediately, skipPreviews, skipThumbnails, backups, backupOrder, openIn
     }
     /// Up to 0.20 there was one second copy.
     private enum OldKeys: String, CodingKey { case secondPath }
@@ -163,7 +165,9 @@ public struct Profile: Codable, Hashable, Identifiable, Sendable {
         deleteAfterCopy = try get(.deleteAfterCopy, deleteAfterCopy); deleteInCloud = try get(.deleteInCloud, deleteInCloud); ejectAfterCopy = try get(.ejectAfterCopy, ejectAfterCopy)
         places = try get(.places, places); skipAnywhere = try get(.skipAnywhere, skipAnywhere)
         verifyCopies = try get(.verifyCopies, verifyCopies); startImmediately = try get(.startImmediately, startImmediately)
-        skipPreviews = try get(.skipPreviews, skipPreviews); backupOrder = try get(.backupOrder, backupOrder)
+        skipPreviews = try get(.skipPreviews, skipPreviews)
+        // Up to 0.21 one switch was for both.
+        skipThumbnails = try get(.skipThumbnails, skipPreviews); backupOrder = try get(.backupOrder, backupOrder)
         if let all = try c.decodeIfPresent([BackupPlace].self, forKey: .backups) { backups = all }
         else if let old = try decoder.container(keyedBy: OldKeys.self).decodeIfPresent(String.self, forKey: .secondPath), !old.isEmpty {
             // The same file has to give the same template every time it is read.
@@ -201,7 +205,15 @@ public struct Profile: Codable, Hashable, Identifiable, Sendable {
     public func place(for category: MediaCategory) -> Place { places.first { $0.categories.contains(category) } ?? main }
 
     public func includes(_ file: MediaFile) -> Bool {
-        categories.contains(file.category) && !excludedExtensions.contains(file.ext) && !(skipPreviews && file.isPreview)
+        categories.contains(file.category) && !excludedExtensions.contains(file.ext) && !(skipPreviews && file.isProxy) && !(skipThumbnails && file.isThumbnail)
+    }
+
+    /// The type whose place takes files that belong to no recording, such as the list of clips on a Sony card.
+    /// Without a project in the main place they follow the recordings, so they do not pile up outside of all projects.
+    func strayGuide(_ contents: CardContents) -> MediaCategory {
+        if !basePath.isEmpty, main.project != nil || main.folders.path(\.takesRest) != nil { return .sidecar }
+        let found = MediaCategory.recordings.filter { c in contents.groups.contains { $0.files.contains { $0.category == c && includes($0) } } }
+        return found.first { place(for: $0).project != nil } ?? (basePath.isEmpty ? found.first : nil) ?? .sidecar
     }
 
     /// The main folder for a file, before subfolders. Nil if none is set.

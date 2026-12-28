@@ -9,7 +9,7 @@ public struct FolderNode: Codable, Hashable, Identifiable, Sendable {
     /// The files that go into this folder. Extensions win over categories.
     public var categories: Set<MediaCategory> = []
     public var extensions: [String] = []
-    /// Takes all files that no other folder asks for. Without such a folder they go into the main folder.
+    /// Takes all files that no other folder asks for. Without such a folder they go into the project folder, or into the main folder if there is no project.
     public var takesRest = false
     public var children: [FolderNode] = []
 

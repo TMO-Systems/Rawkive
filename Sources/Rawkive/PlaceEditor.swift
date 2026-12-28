@@ -175,7 +175,6 @@ struct Chip: ButtonStyle {
 extension MediaCategory {
     /// Photos that are not RAW, in places where both appear next to each other.
     var kindTitle: String { self == .photo ? L("JPG photos", "JPG-Fotos") : title }
-    static let recordings: [MediaCategory] = [.raw, .photo, .video, .audio, .spherical]
 }
 
 extension Place {
@@ -393,10 +392,8 @@ struct SelectionEditor: View {
                     Button(c.kindTitle) { if on { profile.categories.remove(c) } else { profile.categories.insert(c) } }.buttonStyle(Chip(on: on, height: small ? 34 : 44)).fixedSize().accessibilityAddTraits(on ? .isSelected : [])
                 }
             }
-            Toggle(isOn: Binding(get: { !profile.skipPreviews }, set: { profile.skipPreviews = !$0 })) {
-                Text(L("Include preview files", "Vorschaudateien mitnehmen")).font(.lexend(small ? 13 : 15))
-                Hint(L("Small versions from the camera: LRF, LRV, THM and Sony previews", "Kleine Versionen aus der Kamera: LRF, LRV, THM und Sony-Vorschauen"))
-            }.disabled(!profile.categories.contains(.sidecar))
+            include(L("Include thumbnails", "Vorschaubilder mitnehmen (Thumbnails)"), L("Small pictures the camera makes for its own screen, for example Sony, GoPro and DJI. Nothing is lost without them.", "Kleine Bilder, die die Kamera für ihren eigenen Bildschirm anlegt, zum Beispiel Sony, GoPro und DJI. Ohne sie geht nichts verloren."), $profile.skipThumbnails)
+            include(L("Include preview videos", "Vorschauvideos mitnehmen (Proxys)"), L("Small versions of the videos: LRF, LRV and the folder SUB of Sony. They can help when editing.", "Kleine Versionen der Videos: LRF, LRV und der Ordner SUB von Sony. Sie können beim Schneiden helfen."), $profile.skipPreviews)
             Text(L("Never copy these extensions:", "Diese Endungen nie kopieren:")).font(.lexend(13)).foregroundStyle(Theme.muted).padding(.top, 4)
             ExtensionChips(list: $profile.excludedExtensions, prompt: L("Extension, e.g. thm", "Endung, z. B. thm"))
             VStack(alignment: .leading, spacing: 8) {
@@ -411,6 +408,12 @@ struct SelectionEditor: View {
         }
     }
 
+    private func include(_ title: String, _ hint: String, _ skip: Binding<Bool>) -> some View {
+        Toggle(isOn: Binding(get: { !skip.wrappedValue }, set: { skip.wrappedValue = !$0 })) {
+            Text(title).font(.lexend(small ? 13 : 15))
+            Hint(hint).fixedSize(horizontal: false, vertical: true)
+        }.disabled(!profile.categories.contains(.sidecar))
+    }
     private func choice(_ title: String, _ on: Bool, _ action: @escaping () -> Void) -> some View {
         Button(title, action: action).buttonStyle(Chip(on: on, height: small ? 34 : 44)).fixedSize().accessibilityAddTraits(on ? .isSelected : [])
     }

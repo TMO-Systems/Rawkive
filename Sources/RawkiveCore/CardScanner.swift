@@ -99,7 +99,7 @@ public enum CardScanner {
         }
 
         var groups: [MediaGroup] = []
-        for (key, members) in Dictionary(grouping: files, by: \.groupKey) {
+        for (key, members) in joined(Dictionary(grouping: files, by: \.groupKey)) {
             try cancel.check()
             let sorted = members.sorted { $0.relativePath < $1.relativePath }
             var group = MediaGroup(key: key, files: sorted, date: .distantPast, camera: nil)
@@ -119,6 +119,20 @@ public enum CardScanner {
         let device = detectDevice(files: files, model: model)
         for i in groups.indices where groups[i].camera == nil { groups[i].camera = model }
         return CardContents(root: root, groups: groups, unknownFiles: unknown.sorted(), device: device, model: model, unreadable: unreadable, ignored: ignored)
+    }
+
+    /// Some cameras keep the small versions far away from the recording, such as DJI in "MISC/THM". The name tells where they belong, unless several recordings share it.
+    private static func joined(_ groups: [String: [MediaFile]]) -> [String: [MediaFile]] {
+        let alone = groups.filter { $0.value.allSatisfy { $0.isThumbnail || $0.isProxy } }
+        if alone.isEmpty { return groups }
+        var owners: [String: Set<String>] = [:], result = groups
+        for (key, files) in groups { for f in files where f.category != .sidecar { owners[f.stem.uppercased(), default: []].insert(key) } }
+        for (key, files) in alone {
+            guard let first = files.first, files.allSatisfy({ $0.stem.uppercased() == first.stem.uppercased() }), let owner = owners[first.stem.uppercased()], owner.count == 1 else { continue }
+            result[owner.first!]! += files
+            result[key] = nil
+        }
+        return result
     }
 
     // MARK: Details

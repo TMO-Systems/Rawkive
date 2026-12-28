@@ -47,7 +47,8 @@ public enum KnownCopies {
     /// The main folders that files of this card go to.
     public static func roots(_ contents: CardContents, _ profile: Profile, cardID: String) -> [URL] {
         var seen = Set<String>()
-        let main = MediaCategory.allCases.filter { c in contents.files.contains { $0.category == c } }.compactMap { profile.root(for: $0, device: contents.device, cardID: cardID) }
+        let stray = profile.strayGuide(contents)
+        let main = MediaCategory.allCases.filter { c in contents.files.contains { $0.category == c } }.compactMap { profile.root(for: $0 == .sidecar ? stray : $0, device: contents.device, cardID: cardID) }
         return (main + profile.backups.filter { !$0.path.isEmpty }.map(\.url)).filter { seen.insert($0.path).inserted }
     }
 
@@ -66,14 +67,14 @@ public enum KnownCopies {
     public static func skipped(_ contents: CardContents, _ profile: Profile, cardID: String, in backup: BackupPlace? = nil, ledger: [String: [String]], found: [String: [String: [String]]], samples: SampleCache = SampleCache(), cancel: CancelToken = CancelToken()) throws -> [String: String] {
         guard profile.skipKnown else { return [:] }
         var result: [String: String] = [:]
-        let engine = CopyEngine()
+        let engine = CopyEngine(), stray = profile.strayGuide(contents)
         var real: [String: String] = [:]
         let others = profile.backups.filter { !$0.path.isEmpty }.map { $0.url.canonical.path + "/" }
         for group in contents.groups {
             guard let lead = group.lead else { continue }
             for file in group.files where profile.includes(file) {
-                let guide = file.category == .sidecar ? lead : file
-                guard let root = backup?.url ?? profile.root(for: guide.category, device: contents.device, cardID: cardID) else { continue }
+                let guide = file.category == .sidecar ? lead : file, kind = guide.category == .sidecar ? stray : guide.category
+                guard let root = backup?.url ?? profile.root(for: kind, device: contents.device, cardID: cardID) else { continue }
                 let key = file.ledgerKey
                 let base = real[root.path] ?? root.canonical.path
                 real[root.path] = base

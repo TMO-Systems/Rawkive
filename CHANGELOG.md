@@ -2,6 +2,12 @@
 
 What changes for users. Dates are year-month-day.
 
+## Unreleased
+
+- Files without a folder of their own, such as the clip list of a Sony card, now go into the project and no longer beside it
+- Thumbnails and preview videos have a switch each
+- Thumbnails from DJI cards stay with their recording
+
 ## 0.21.1 (2026-12-28)
 
 First version to try out. Please start with a card whose recordings you have already saved elsewhere, and leave **Delete originals** off until you trust the result.

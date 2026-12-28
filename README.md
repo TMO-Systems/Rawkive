@@ -52,6 +52,7 @@
 - Recognizes the device and loads the matching template.
 - Skips what is already there.
 - Keeps together what belongs together: RAW + JPG, flight data, previews and both lenses of a 360° recording.
+- Leaves out the thumbnails or preview videos of the camera if you like.
 - Takes several cards one after the other and waits in the background if you like.
 - Hands the finished project over to Lightroom Classic or DaVinci Resolve, in the order of your folders.
 - Shares templates between your Macs through one file, for example in a cloud drive.

@@ -110,11 +110,11 @@ public struct PathPlanner: Sendable {
         nodes.reduce(root) { parent, n in name(n, in: place, date: date, camera: camera, inside: parent).map { parent.appendingPathComponent($0, isDirectory: true) } ?? parent }
     }
 
-    /// The folders a file goes through. Empty means the main folder.
+    /// The folders a file goes through. Empty means the main folder. That only happens without a project, or the files of all projects would pile up there.
     static func route(_ folders: [FolderNode], category: MediaCategory, ext: String, own: String) -> [FolderNode] {
         // An extension may still send a sidecar somewhere else on purpose.
         folders.path { $0.extensions.contains(own) } ?? folders.path { $0.extensions.contains(ext) }
-            ?? folders.path { $0.categories.contains(category) } ?? folders.path(\.takesRest) ?? []
+            ?? folders.path { $0.categories.contains(category) } ?? folders.path(\.takesRest) ?? folders.path { $0.contains(.project) } ?? []
     }
 
     /// Folders of the template that stay empty, for every place files are sorted into.
@@ -171,6 +171,7 @@ public struct PathPlanner: Sendable {
         }
         var result: [PlannedGroup] = []
         var number = 0
+        let stray = profile.strayGuide(contents), first = contents.groups.first { !$0.primaries.filter(profile.includes).isEmpty }
         for group in contents.groups {
             let files = group.files.filter(profile.includes)
             guard let lead = group.lead, !files.isEmpty else { continue }
@@ -178,28 +179,31 @@ public struct PathPlanner: Sendable {
             var planned: [PlannedFile] = []
             for file in files {
                 // Sidecar files stay next to the recording they belong to.
-                let guide = file.category == .sidecar ? lead : file
-                guard let root = profile.root(for: guide.category, device: device, cardID: cardID) else {
-                    throw PlanError.noDestination(guide.category)
+                let guide = file.category == .sidecar ? lead : file, isStray = guide.category == .sidecar, kind = isStray ? stray : guide.category
+                guard let root = profile.root(for: kind, device: device, cardID: cardID) else {
+                    throw PlanError.noDestination(kind)
                 }
                 if checked.insert(root.path).inserted {
                     if let drive = Self.missingVolume(root) { throw PlanError.notConnected(drive) }
                     if Self.isProtected(root) { throw PlanError.protected(root.path) }
                     if overlaps(root.canonical.path.lowercased() + "/") { throw PlanError.backupOverlaps }
                 }
-                let place = profile.place(for: guide.category)
+                let place = profile.place(for: kind)
                 let route = Self.route(place.folders, category: guide.category, ext: guide.ext, own: file.ext)
-                var folder = url(route, place, group, from: root)
+                // The project may be sorted by the date of the recordings, so a stray file goes by them.
+                var dated = group
+                if isStray, place.project != nil, let first { dated.date = first.date; dated.camera = first.camera }
+                var folder = url(route, place, dated, from: root)
                 if let set = group.set { folder.appendPathComponent(set, isDirectory: true) }
-                let home = route.firstIndex { $0.id == place.project?.id }.map { url(Array(route[...$0]), place, group, from: root) } ?? root
+                let home = route.firstIndex { $0.id == place.project?.id }.map { url(Array(route[...$0]), place, dated, from: root) } ?? root
                 // Asking once per folder is enough.
                 let target = real[folder.path] ?? folder.canonical.path
                 real[folder.path] = target
                 if target == card || target.hasPrefix(card + "/") { throw PlanError.destinationOnCard }
                 // A link inside the location could lead somewhere else.
                 if checked.insert(folder.path).inserted, Self.isProtected(folder) { throw PlanError.protected(folder.path) }
-                planned.append(PlannedFile(file: file, folder: folder, stem: stem(for: file, group: group, number: number), kind: guide.category,
-                                           route: route.map(\.id), typeFolder: label(route, place, group, root), home: home, root: root, backups: backups))
+                planned.append(PlannedFile(file: file, folder: folder, stem: stem(for: file, group: group, number: number), kind: kind,
+                                           route: route.map(\.id), typeFolder: label(route, place, dated, root), home: home, root: root, backups: backups))
             }
             // If renaming would give two parts the same name, this group keeps its original names.
             if Set(planned.map { $0.url(suffix: 0).path.lowercased() }).count < planned.count {

@@ -28,8 +28,10 @@ public enum FileTypes {
     public static func category(name: String, parents: [String], custom: [String: MediaCategory] = [:]) -> MediaCategory? {
         let ext = fileExtension(name)
         if let own = custom[ext], !programs.contains(ext) { return own }
-        guard let category = lookup[ext] else { return nil }
         let folders = parents.map { $0.uppercased() }
+        // DJI keeps thumbnails for its own screen in "MISC/THM".
+        if ext == "scr", folders.contains("MISC"), folders.contains("THM") { return .sidecar }
+        guard let category = lookup[ext] else { return nil }
         // Sony stores thumbnails and small preview clips in folders of their own.
         if folders.contains("M4ROOT") || folders.contains("XDROOT"), folders.contains("THMBNL") || folders.contains("SUB") { return .sidecar }
         // Insta360 also names its preview videos .insv or .mp4.
