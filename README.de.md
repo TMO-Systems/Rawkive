@@ -21,6 +21,9 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/Lizenz-GPL--3.0-17181A" alt="Lizenz: GPL-3.0"></a>
 </p>
 
+> [!IMPORTANT]
+> Rawkive ist noch in Entwicklung und mit vielen Kameras und Karten noch nicht getestet. Fang mit einer Karte an, deren Aufnahmen du schon woanders gesichert hast.
+
 ![Eine Karte ist bereit zum Import](docs/import-de.png)
 
 - [Funktionen](#funktionen)

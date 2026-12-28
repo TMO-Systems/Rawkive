@@ -21,6 +21,9 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-17181A" alt="License: GPL-3.0"></a>
 </p>
 
+> [!IMPORTANT]
+> Rawkive is still in development and has not been tested with many cameras and cards yet. Start with a card whose recordings you have already saved elsewhere.
+
 ![A card is ready to import](docs/import.png)
 
 - [Features](#features)
