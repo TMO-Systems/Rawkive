@@ -139,11 +139,14 @@ struct SettingsView: View {
     @State private var newExtension = ""
     @State private var newCategory: MediaCategory = .video
 
+    /// Without any icon, people have to know how to get back.
+    private func explain() { explaining = !model.mac.menuBarIcon && !model.mac.dockIcon }
+
     var body: some View {
         @Bindable var model = model
         VStack(alignment: .leading, spacing: 8) {
         PageTitle(L("Settings", "Einstellungen")).padding(.horizontal, 48).padding(.top, 40)
-            .alert(L("The icon is hidden", "Das Symbol ist ausgeblendet"), isPresented: $explaining) { Button("OK") {} } message: {
+            .alert(L("Rawkive is now invisible in the background", "Rawkive ist im Hintergrund jetzt unsichtbar"), isPresented: $explaining) { Button("OK") {} } message: {
                 Text(L("Rawkive keeps waiting for cards in the background. To open it, start Rawkive again from Spotlight or the Applications folder.", "Rawkive wartet weiter im Hintergrund auf Karten. Zum Öffnen startest du Rawkive einfach noch einmal über Spotlight oder den Programme-Ordner."))
             }
         Form {
@@ -160,7 +163,7 @@ struct SettingsView: View {
                 Picker(L("Default template", "Standardvorlage"), selection: Binding(get: { model.defaultProfile.id }, set: { model.settings.defaultProfile = $0 })) { ForEach(model.profiles) { Text($0.name).tag($0.id) } }
                 Toggle(isOn: Binding(get: { login }, set: { loginError = LoginItem.set($0); login = LoginItem.isOn })) {
                     Text(L("Start at login", "Beim Anmelden starten"))
-                    Hint(model.mac.menuBarIcon ? L("Runs in the background and waits for cards. Only the menu bar icon is visible.", "Läuft im Hintergrund und wartet auf Karten. Sichtbar ist nur das Symbol in der Menüleiste.") : L("Runs in the background and waits for cards, without any icon.", "Läuft unsichtbar im Hintergrund und wartet auf Karten."))
+                    Hint(L("Runs in the background and waits for cards. No window opens.", "Läuft im Hintergrund und wartet auf Karten. Es öffnet sich kein Fenster."))
                 }
                 if let loginError {
                     Text(loginError).foregroundStyle(Theme.accent)
@@ -168,10 +171,18 @@ struct SettingsView: View {
                 }
             }
             Section(L("In the background", "Im Hintergrund")) {
-                Toggle(isOn: Binding(get: { model.mac.menuBarIcon }, set: { model.mac.menuBarIcon = $0; explaining = !$0 })) {
+                Text(L("If you close the window, Rawkive keeps running and waits for cards. You choose where you still see it.", "Schließt du das Fenster, läuft Rawkive weiter und wartet auf Karten. Wo du es dann noch siehst, bestimmst du.")).foregroundStyle(.secondary)
+                Toggle(isOn: Binding(get: { model.mac.menuBarIcon }, set: { model.mac.menuBarIcon = $0; explain() })) {
                     Text(L("Show icon in the menu bar", "Symbol in der Menüleiste zeigen"))
-                    Hint(model.mac.menuBarIcon ? L("If you close the window, Rawkive keeps running and waits for cards.", "Schließt du das Fenster, läuft Rawkive weiter und wartet auf Karten.")
-                        : L("Rawkive keeps running after you close the window. Open it again from Spotlight or the Applications folder. The icon appears only during an import.", "Rawkive läuft nach dem Schließen weiter. Du öffnest es über Spotlight oder den Programme-Ordner. Das Symbol erscheint nur während eines Imports."))
+                    if !model.mac.menuBarIcon { Hint(L("The icon appears only during an import.", "Das Symbol erscheint nur während eines Imports.")) }
+                }
+                Toggle(isOn: Binding(get: { model.mac.dockIcon }, set: { model.mac.dockIcon = $0; explain() })) {
+                    Text(L("Show icon in the Dock", "Symbol im Dock zeigen"))
+                    if !model.mac.dockIcon { Hint(L("Rawkive is in the Dock only while its window is open.", "Rawkive ist nur im Dock, solange das Fenster offen ist.")) }
+                }
+                Toggle(isOn: $model.mac.startHidden) {
+                    Text(L("Start hidden", "Versteckt starten"))
+                    Hint(L("Opening Rawkive starts it in the background, without a window. Open it once more to see the window.", "Beim Öffnen startet Rawkive im Hintergrund, ohne Fenster. Öffnest du es noch einmal, kommt das Fenster."))
                 }
                 LabeledContent {
                     Button(L("Quit Rawkive", "Rawkive beenden")) { NSApp.terminate(nil) }

@@ -56,12 +56,18 @@ public struct AppSettings: Codable, Equatable, Sendable {
 public struct MacSettings: Codable, Equatable, Sendable {
     /// Without it, Rawkive in the background is only visible while it works on a card.
     public var menuBarIcon = true
+    /// Stays in the Dock when no window is open.
+    public var dockIcon = false
+    /// Opening Rawkive shows no window. Opening it once more does.
+    public var startHidden = false
     /// The app that opens finished projects.
     public var openWith: String?
     public init() {}
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         menuBarIcon = try c.decodeIfPresent(Bool.self, forKey: .menuBarIcon) ?? true
+        dockIcon = try c.decodeIfPresent(Bool.self, forKey: .dockIcon) ?? false
+        startHidden = try c.decodeIfPresent(Bool.self, forKey: .startHidden) ?? false
         openWith = try c.decodeIfPresent(String.self, forKey: .openWith)
     }
 }

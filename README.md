@@ -121,7 +121,10 @@ Photos and videos appear in the open catalog, with one collection per folder. Th
 **Rawkive quits when I close the window. Why?**
 It normally keeps running and waits for cards. Some utilities quit every app when its last window closes, for example “Auto Quit” in Vorssaint. Add Rawkive to the exceptions there.
 
-**The menu bar icon is hidden. How do I open Rawkive?**
+**Can Rawkive wait without being visible?**
+Yes. Under **Settings → In the background** you choose the menu bar, the Dock, both or neither. **Start hidden** opens it without a window.
+
+**Rawkive is hidden. How do I open it?**
 Start it again from Spotlight or the Applications folder.
 
 **Can I use it for paid work?**

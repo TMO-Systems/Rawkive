@@ -393,7 +393,9 @@ final class Sandbox {
 
     @Test func settingsOfThisMacHaveDefaults() throws {
         #expect(try JSONDecoder().decode(MacSettings.self, from: Data("{}".utf8)).menuBarIcon)
-        var m = MacSettings(); m.menuBarIcon = false
+        let old = try JSONDecoder().decode(MacSettings.self, from: Data(#"{"menuBarIcon":false}"#.utf8))
+        #expect(!old.menuBarIcon && !old.dockIcon && !old.startHidden, "Nothing changes for people who update")
+        var m = MacSettings(); m.menuBarIcon = false; m.dockIcon = true; m.startHidden = true
         #expect(try JSONDecoder().decode(MacSettings.self, from: JSONEncoder().encode(m)) == m)
     }
 

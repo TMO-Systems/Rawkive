@@ -102,7 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         _ = Updates.shared
         model.start()
         // Before the setup is done, the window always opens.
-        if startedQuietly, model.settings.onboarded { NSApp.setActivationPolicy(.accessory) } else { show() }
+        if startedQuietly || model.mac.startHidden, model.settings.onboarded { rest() } else { show() }
     }
 
     /// True after login and after an update in the background.
@@ -115,8 +115,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         return updated || login || CommandLine.arguments.contains("--background")
     }
 
-    /// Without a window only the menu bar icon remains, if it is switched on.
-    func windowWillClose(_ notification: Notification) { NSApp.setActivationPolicy(.accessory) }
+    func windowWillClose(_ notification: Notification) { rest() }
+
+    /// Without a window only the icons remain that are switched on.
+    private func rest() { NSApp.setActivationPolicy(AppModel.shared.mac.dockIcon ? .regular : .accessory) }
 
     func show() {
         if window == nil {

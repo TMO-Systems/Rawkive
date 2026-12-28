@@ -121,7 +121,10 @@ Fotos und Videos erscheinen im geöffneten Katalog, mit einer Sammlung je Ordner
 **Rawkive beendet sich, wenn ich das Fenster schließe. Warum?**
 Eigentlich läuft es weiter und wartet auf Karten. Manche Hilfsprogramme beenden jede App, sobald ihr letztes Fenster zugeht, zum Beispiel „Auto Quit“ in Vorssaint. Nimm Rawkive dort aus.
 
-**Das Symbol in der Menüleiste ist ausgeblendet. Wie öffne ich Rawkive?**
+**Kann Rawkive unsichtbar warten?**
+Ja. Unter **Einstellungen → Im Hintergrund** wählst du Menüleiste, Dock, beides oder keins davon. **Versteckt starten** öffnet es ohne Fenster.
+
+**Rawkive ist unsichtbar. Wie öffne ich es?**
 Starte es noch einmal über Spotlight oder den Programme-Ordner.
 
 **Darf ich es für bezahlte Arbeit nutzen?**
