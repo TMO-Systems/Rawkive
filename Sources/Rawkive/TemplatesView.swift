@@ -31,6 +31,10 @@ struct TemplatesView: View {
                         Text(model.drafts[t.id]?.name ?? t.name).font(.lexend(15, .medium)).foregroundStyle(on ? Theme.bg : Theme.text).padding(.horizontal, 20).frame(height: 44)
                             .background(on ? .white : Theme.panel, in: RoundedRectangle(cornerRadius: 8)).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+                        .contextMenu {
+                            Button(L("Duplicate", "Duplizieren")) { duplicate(model.drafts[t.id] ?? t) }
+                            Button(L("Delete…", "Löschen …"), role: .destructive) { selected = t.id; deleting = true }.disabled(model.profiles.count < 2)
+                        }
                 }
                 Menu {
                     Button(L("New template", "Neue Vorlage")) {
@@ -38,17 +42,11 @@ struct TemplatesView: View {
                         n.name = L("New template", "Neue Vorlage"); n.autoDevices = []
                         insert(n)
                     }
-                    Button(L("Duplicate “\(p.wrappedValue.name)”", "„\(p.wrappedValue.name)“ duplizieren")) {
-                        var n = p.wrappedValue
-                        n.id = UUID(); n.name += L(" copy", " Kopie"); n.autoDevices = []
-                        insert(n)
-                    }
-                    Divider()
-                    Button(L("Delete “\(p.wrappedValue.name)”…", "„\(p.wrappedValue.name)“ löschen …"), role: .destructive) { deleting = true }.disabled(model.profiles.count < 2)
+                    Button(L("Duplicate “\(p.wrappedValue.name)”", "„\(p.wrappedValue.name)“ duplizieren")) { duplicate(p.wrappedValue) }
                 } label: {
                     Image(systemName: "plus").font(.system(size: 14, weight: .semibold)).frame(width: 44, height: 44)
                         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.border)).contentShape(Rectangle())
-                }.menuStyle(.button).buttonStyle(QuietButton()).menuIndicator(.hidden).fixedSize().accessibilityLabel(L("Add or remove a template", "Vorlage hinzufügen oder entfernen"))
+                }.menuStyle(.button).buttonStyle(QuietButton()).menuIndicator(.hidden).fixedSize().accessibilityLabel(L("Add a template", "Vorlage hinzufügen"))
             }.animation(.easeOut(duration: 0.2), value: id)
             Columns(bases: (440, 300), grow: (3, 2), gap: 48) {
                 TabPanel(title: example(p.wrappedValue)) { PlaceEditor(profile: p, sample: sample).padding(20).id(id) }
@@ -98,6 +96,11 @@ struct TemplatesView: View {
         model.drafts = [:]
     }
 
+    private func duplicate(_ p: Profile) {
+        var n = p
+        n.id = UUID(); n.name += L(" copy", " Kopie"); n.autoDevices = []
+        insert(n)
+    }
     private func insert(_ p: Profile) { model.profiles.append(p); selected = p.id }
 
     private var sample: Sample { Sample() }
@@ -110,7 +113,12 @@ struct TemplatesView: View {
 
     private func general(_ p: Binding<Profile>) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Heading(L("Template", "Vorlage"))
+            HStack {
+                Heading(L("Template", "Vorlage"))
+                Spacer()
+                Button { deleting = true } label: { Label(L("Delete Template", "Vorlage löschen"), systemImage: "trash") }.buttonStyle(SideButton(height: 34)).disabled(model.profiles.count < 2)
+                    .help(model.profiles.count < 2 ? L("One template has to stay.", "Eine Vorlage muss bleiben.") : "")
+            }
             TextField("", text: p.name, prompt: Text(L("Name of the template", "Name der Vorlage")).foregroundStyle(Theme.muted)).accessibilityLabel(L("Name of the template", "Name der Vorlage")).field()
             Text(L("Load automatically for:", "Automatisch laden bei:")).font(.lexend(14)).foregroundStyle(Theme.muted)
             Flow(gap: 8) {

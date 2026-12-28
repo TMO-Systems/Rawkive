@@ -118,6 +118,9 @@ Sie bleiben auf der Karte und werden nie gelöscht. Rawkive zeigt dir, wie viele
 Wähle Lightroom Classic neben dem Import oder in der Vorlage, oder klicke es im Ergebnis an.
 Fotos und Videos erscheinen im geöffneten Katalog, mit einer Sammlung je Ordner. Die Dateien bleiben, wo sie sind. Dafür braucht es ein kleines Zusatzmodul, und Rawkive fragt, bevor es das hinzufügt.
 
+**Rawkive beendet sich, wenn ich das Fenster schließe. Warum?**
+Eigentlich läuft es weiter und wartet auf Karten. Manche Hilfsprogramme beenden jede App, sobald ihr letztes Fenster zugeht, zum Beispiel „Auto Quit“ in Vorssaint. Nimm Rawkive dort aus.
+
 **Das Symbol in der Menüleiste ist ausgeblendet. Wie öffne ich Rawkive?**
 Starte es noch einmal über Spotlight oder den Programme-Ordner.
 
