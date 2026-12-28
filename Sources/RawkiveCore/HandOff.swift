@@ -2,14 +2,11 @@ import Foundation
 
 /// Software that a finished project is handed over to.
 public enum Editor: String, Codable, CaseIterable, Sendable, Identifiable {
-    case resolve, lightroom
+    case lightroom
     public var id: String { rawValue }
 
-    public var bundleIDs: [String] {
-        switch self {
-        case .resolve: ["com.blackmagic-design.DaVinciResolve", "com.blackmagic-design.DaVinciResolveLite"]
-        case .lightroom: ["com.adobe.LightroomClassicCC7"]
-        }
+    public var bundleID: String {
+        switch self { case .lightroom: "com.adobe.LightroomClassicCC7" }
     }
 }
 

@@ -7,6 +7,8 @@ What changes for users. Dates are year-month-day.
 - Files without a folder of their own, such as the clip list of a Sony card, now go into the project and no longer beside it
 - Thumbnails and preview videos have a switch each
 - Thumbnails from DJI cards stay with their recording
+- New app icon, the same symbol as in the window
+- No longer opens projects in DaVinci Resolve. Add the project folder there yourself with **Import Media Folder** on the Cut page, which keeps the subfolders
 
 ## 0.21.1 (2026-12-28)
 

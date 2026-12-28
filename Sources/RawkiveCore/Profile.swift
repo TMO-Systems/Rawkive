@@ -173,7 +173,7 @@ public struct Profile: Codable, Hashable, Identifiable, Sendable {
             // The same file has to give the same template every time it is read.
             backups = [BackupPlace(id: id, path: old)]
         }
-        // A newer version may know more editors.
+        // Other versions may know other editors, such as DaVinci Resolve up to 0.21.1.
         openIn = try? c.decodeIfPresent(Editor.self, forKey: .openIn)
         if mode == .perCategory {
             // Older versions had one path per type, all with the same subfolders.

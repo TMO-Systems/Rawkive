@@ -54,7 +54,7 @@
 - Keeps together what belongs together: RAW + JPG, flight data, previews and both lenses of a 360° recording.
 - Leaves out the thumbnails or preview videos of the camera if you like.
 - Takes several cards one after the other and waits in the background if you like.
-- Hands the finished project over to Lightroom Classic or DaVinci Resolve, in the order of your folders.
+- Hands the finished project over to Lightroom Classic, in the order of your folders.
 - Shares templates between your Macs through one file, for example in a cloud drive.
 
 | Choose folders per template | Everything verified |
@@ -111,10 +111,9 @@ No. Size, time and samples of the contents all have to match. For files that are
 **What happens to files Rawkive does not know?**
 They stay on the card and are never deleted. Rawkive tells you how many there are. It says nothing about small files that cameras make for themselves, such as DAT, BIN, LOG or TXT.
 
-**How do I get a project into Lightroom Classic or DaVinci Resolve?**
-Choose the app next to the import or in the template, or click it in the result.
-- *Lightroom Classic:* photos and videos appear in the open catalog, with one collection per folder. The files stay where they are. This needs a small plug-in, and Rawkive asks before it adds it.
-- *DaVinci Resolve:* Rawkive opens it and shows the project folder. In a project, go to the **Cut** page and click **Import Media Folder**. The free version is enough.
+**How do I get a project into Lightroom Classic?**
+Choose Lightroom Classic next to the import or in the template, or click it in the result.
+Photos and videos appear in the open catalog, with one collection per folder. The files stay where they are. This needs a small plug-in, and Rawkive asks before it adds it.
 
 **The menu bar icon is hidden. How do I open Rawkive?**
 Start it again from Spotlight or the Applications folder.

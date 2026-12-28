@@ -989,6 +989,21 @@ final class Sandbox {
         let lines = job.split(separator: "\n").map(String.init)
         #expect(lines.first == "Hochzeit" && lines.count == 4 && lines.contains { $0.hasPrefix("RAW\t") && $0.hasSuffix("/RAW/P1.ARW") })
     }
+
+    @Test func removedEditorKeepsTheTemplate() throws {
+        func json(_ editor: String) -> String { #"{"name":"Dreh","basePath":"/A","renameEnabled":true,"openIn":"\#(editor)"}"# }
+        func read(_ editor: String) throws -> Profile { try JSONDecoder().decode(Profile.self, from: Data(json(editor).utf8)) }
+        let old = try read("resolve")
+        #expect(old.openIn == nil && old.name == "Dreh" && old.basePath == "/A" && old.renameEnabled)
+        #expect(try read("lightroom").openIn == .lightroom)
+
+        // The same in a file for several Macs.
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data(#"{"version":5,"settings":{},"profiles":[\#(json("resolve")),\#(json("lightroom"))]}"#.utf8).write(to: file)
+        let shared = try #require(try SharedConfig.read(file))
+        #expect(shared.profiles.map(\.openIn) == [nil, .lightroom] && shared.profiles.allSatisfy { $0.basePath == "/A" })
+    }
 }
 
 /// Files that belong to no recording, and small versions that cameras make for themselves.

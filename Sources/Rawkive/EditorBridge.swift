@@ -4,13 +4,10 @@ import SwiftUI
 
 extension Editor {
     var title: String {
-        switch self {
-        case .resolve: "DaVinci Resolve"
-        case .lightroom: "Lightroom Classic"
-        }
+        switch self { case .lightroom: "Lightroom Classic" }
     }
-    @MainActor var app: URL? { bundleIDs.lazy.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }.first }
-    @MainActor var isRunning: Bool { bundleIDs.contains { !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty } }
+    @MainActor var app: URL? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) }
+    @MainActor var isRunning: Bool { !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty }
 }
 
 /// The small plug-in that adds a project to the open Lightroom catalog.
@@ -64,30 +61,21 @@ extension CardSession {
         guard !preparing else { return }
         asksForPlugIn = false
         guard let app = editor.app else { editorNote = L("\(editor.title) is not installed on this Mac.", "\(editor.title) ist auf diesem Mac nicht installiert."); return }
-        if editor == .lightroom, !plugIn, !LightroomPlugIn.isInstalled { asksForPlugIn = true; editorNote = nil; return }
+        if !plugIn, !LightroomPlugIn.isInstalled { asksForPlugIn = true; editorNote = nil; return }
         preparing = true; editorNote = nil
         defer { preparing = false }
         let homes = homes.filter { FileManager.default.fileExists(atPath: $0.path) }, name = projectTitle, custom = model.settings.customExtensions
-        guard let home = homes.first else { return }
+        guard !homes.isEmpty else { return }
         do {
-            switch editor {
-            case .resolve:
-                // The free version cannot be controlled from outside. Its own import turns folders into bins, sound included.
-                _ = try await NSWorkspace.shared.openApplication(at: app, configuration: .init())
-                NSWorkspace.shared.activateFileViewerSelecting(homes)
-                let name = home.lastPathComponent
-                editorNote = L("In DaVinci Resolve, open or create a project. On the Cut page, click “Import Media Folder” at the top left and choose “\(name)”. All clips then lie in the same folders. After another card, right-click the folder there and choose “Resync Media Files”. If the card brought new folders, import the project folder once more.", "Öffne oder erstelle in DaVinci Resolve ein Projekt. Klicke auf der Seite „Cut“ oben links auf „Import Media Folder“ und wähle „\(name)“. Dann liegen alle Clips in denselben Ordnern. Nach einer weiteren Karte: Rechtsklick auf den Ordner, dann „Resync Media Files“. Sind dabei neue Ordner entstanden, importiere den Projektordner noch einmal.")
-            case .lightroom:
-                let project = await Task.detached { HandOff(name: name, homes: homes, custom: custom) }.value
-                guard !project.items.isEmpty else { editorNote = L("The project holds no photos or videos.", "Im Projekt sind keine Fotos oder Videos."); return }
-                let job = project.lightroomJob()
-                let (new, file) = try await Task.detached { (try LightroomPlugIn.install(), try LightroomPlugIn.add(job)) }.value
-                let restart = new && editor.isRunning
-                if restart {
-                    editorNote = L("Please quit and reopen Lightroom Classic once. The project then appears by itself.", "Bitte beende Lightroom Classic einmal und öffne es wieder. Das Projekt erscheint dann von selbst.")
-                } else { _ = try await NSWorkspace.shared.openApplication(at: app, configuration: .init()) }
-                Task { await LightroomPlugIn.deliver(file, afterRestart: restart) }
-            }
+            let project = await Task.detached { HandOff(name: name, homes: homes, custom: custom) }.value
+            guard !project.items.isEmpty else { editorNote = L("The project holds no photos or videos.", "Im Projekt sind keine Fotos oder Videos."); return }
+            let job = project.lightroomJob()
+            let (new, file) = try await Task.detached { (try LightroomPlugIn.install(), try LightroomPlugIn.add(job)) }.value
+            let restart = new && editor.isRunning
+            if restart {
+                editorNote = L("Please quit and reopen Lightroom Classic once. The project then appears by itself.", "Bitte beende Lightroom Classic einmal und öffne es wieder. Das Projekt erscheint dann von selbst.")
+            } else { _ = try await NSWorkspace.shared.openApplication(at: app, configuration: .init()) }
+            Task { await LightroomPlugIn.deliver(file, afterRestart: restart) }
         } catch { editorNote = error.localizedDescription }
     }
 }

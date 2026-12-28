@@ -54,7 +54,7 @@
 - Hält zusammen, was zusammengehört: RAW + JPG, Flugdaten, Vorschauen und beide Linsen einer 360°-Aufnahme.
 - Lässt auf Wunsch die Vorschaubilder oder Vorschauvideos der Kamera weg.
 - Arbeitet mehrere Karten nacheinander ab und wartet auf Wunsch im Hintergrund.
-- Übergibt das fertige Projekt an Lightroom Classic oder DaVinci Resolve, so sortiert wie deine Ordner.
+- Übergibt das fertige Projekt an Lightroom Classic, so sortiert wie deine Ordner.
 - Teilt Vorlagen über eine Datei mit deinen anderen Macs, zum Beispiel in der Cloud.
 
 | Ordner je Vorlage festlegen | Alles geprüft |
@@ -111,10 +111,9 @@ Nein. Größe, Zeit und Stichproben vom Inhalt müssen übereinstimmen. Liegt ei
 **Was passiert mit Dateien, die Rawkive nicht kennt?**
 Sie bleiben auf der Karte und werden nie gelöscht. Rawkive zeigt dir, wie viele es sind. Kleine Dateien, die Kameras für sich selbst anlegen, etwa DAT, BIN, LOG oder TXT, erwähnt es nicht.
 
-**Wie kommt ein Projekt in Lightroom Classic oder DaVinci Resolve?**
-Wähle die App neben dem Import oder in der Vorlage, oder klicke sie im Ergebnis an.
-- *Lightroom Classic:* Fotos und Videos erscheinen im geöffneten Katalog, mit einer Sammlung je Ordner. Die Dateien bleiben, wo sie sind. Dafür braucht es ein kleines Zusatzmodul, und Rawkive fragt, bevor es das hinzufügt.
-- *DaVinci Resolve:* Rawkive öffnet es und zeigt den Projektordner. Geh dort in einem Projekt auf die Seite **Cut** und klicke auf **Import Media Folder**. Die kostenlose Version reicht.
+**Wie kommt ein Projekt in Lightroom Classic?**
+Wähle Lightroom Classic neben dem Import oder in der Vorlage, oder klicke es im Ergebnis an.
+Fotos und Videos erscheinen im geöffneten Katalog, mit einer Sammlung je Ordner. Die Dateien bleiben, wo sie sind. Dafür braucht es ein kleines Zusatzmodul, und Rawkive fragt, bevor es das hinzufügt.
 
 **Das Symbol in der Menüleiste ist ausgeblendet. Wie öffne ich Rawkive?**
 Starte es noch einmal über Spotlight oder den Programme-Ordner.
