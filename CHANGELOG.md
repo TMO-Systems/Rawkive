@@ -2,7 +2,7 @@
 
 What changes for users. Dates are year-month-day.
 
-## Unreleased
+## 0.21.3 (2026-12-28)
 
 - Templates have a visible button to delete them. A right-click on a template works, too
 - Choose where Rawkive is visible while no window is open: menu bar, Dock, both or nowhere. It keeps waiting for cards
