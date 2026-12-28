@@ -50,7 +50,6 @@ What happens during an import:
 | 3. Decide on a folder and name for every file | `PathPlanner.swift`, `FolderTree.swift`, `NameTemplate.swift`, `Numbering.swift` |
 | 4. Copy, read back, compare | `CopyEngine.swift`, `FileIO.swift` |
 | 5. Delete originals, if wanted | `CardCleaner.swift` |
-| 6. Hand the project over to another app, if wanted | `HandOff.swift`, `EditorBridge.swift`, `assets/lightroom` |
 
 `CardSession.swift` connects these steps with the screen, one session per card. `AppModel.swift` holds all sessions, templates and the history. `Profile.swift` is a template. `SharedConfig.swift` and `ConfigSync.swift` keep several Macs in step.
 

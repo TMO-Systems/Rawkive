@@ -57,7 +57,6 @@
 - Hält zusammen, was zusammengehört: RAW + JPG, Flugdaten, Vorschauen und beide Linsen einer 360°-Aufnahme.
 - Lässt auf Wunsch die Vorschaubilder oder Vorschauvideos der Kamera weg.
 - Arbeitet mehrere Karten nacheinander ab und wartet auf Wunsch im Hintergrund.
-- Übergibt das fertige Projekt an Lightroom Classic, so sortiert wie deine Ordner.
 - Teilt Vorlagen über eine Datei mit deinen anderen Macs, zum Beispiel in der Cloud.
 
 | Ordner je Vorlage festlegen | Alles geprüft |
@@ -77,7 +76,7 @@ Du brauchst macOS 14 oder neuer, auf Apple-Chip oder Intel.
 
 Danach aktualisiert sich Rawkive selbst. Nach einem Update kann macOS erneut nach dem Zugriff auf Speicherkarten fragen.
 
-**Entfernen:** „Beim Anmelden starten“ in den Einstellungen ausschalten, Rawkive beenden und in den Papierkorb legen. Sollen auch Vorlagen und Verlauf weg, lösche `~/Library/Application Support/Rawkive`. Nutzt du Lightroom Classic, entferne vorher in den Einstellungen von Rawkive das Zusatzmodul.
+**Entfernen:** „Beim Anmelden starten“ in den Einstellungen ausschalten, Rawkive beenden und in den Papierkorb legen. Sollen auch Vorlagen und Verlauf weg, lösche `~/Library/Application Support/Rawkive`.
 
 ## So benutzt du Rawkive
 
@@ -113,10 +112,6 @@ Nein. Größe, Zeit und Stichproben vom Inhalt müssen übereinstimmen. Liegt ei
 
 **Was passiert mit Dateien, die Rawkive nicht kennt?**
 Sie bleiben auf der Karte und werden nie gelöscht. Rawkive zeigt dir, wie viele es sind. Kleine Dateien, die Kameras für sich selbst anlegen, etwa DAT, BIN, LOG oder TXT, erwähnt es nicht.
-
-**Wie kommt ein Projekt in Lightroom Classic?**
-Wähle Lightroom Classic neben dem Import oder in der Vorlage, oder klicke es im Ergebnis an.
-Fotos und Videos erscheinen im geöffneten Katalog, mit einer Sammlung je Ordner. Die Dateien bleiben, wo sie sind. Dafür braucht es ein kleines Zusatzmodul, und Rawkive fragt, bevor es das hinzufügt.
 
 **Rawkive beendet sich, wenn ich das Fenster schließe. Warum?**
 Eigentlich läuft es weiter und wartet auf Karten. Manche Hilfsprogramme beenden jede App, sobald ihr letztes Fenster zugeht, zum Beispiel „Auto Quit“ in Vorssaint. Nimm Rawkive dort aus.

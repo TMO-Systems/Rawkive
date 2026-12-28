@@ -571,7 +571,6 @@ struct ResultView: View {
                     if let m = session.message { Notice(text: m, icon: "exclamationmark.triangle.fill") }
                     if r.isComplete { LeftBehindNote(session: session) }
                     AfterNotes(session: session, result: r)
-                    EditorNote(session: session)
                     VStack(spacing: 0) {
                         Line()
                         fact(L("Project", "Projekt"), session.projectTitle)
@@ -593,7 +592,6 @@ struct ResultView: View {
                         if !r.folders.isEmpty {
                             let open = Button(session.homes.count > 1 ? L("Open Project Folders", "Projektordner öffnen") : L("Open Project Folder", "Projektordner öffnen")) { session.openFolders() }
                             if r.isComplete { open.buttonStyle(MainButton()).keyboardShortcut(.defaultAction) } else { open.buttonStyle(SideButton()) }
-                            ForEach(Editor.allCases.filter { $0.app != nil }) { e in Button(L("Open in \(e.title)", "In \(e.title) öffnen")) { Task { await session.prepare(e) } }.buttonStyle(SideButton()).disabled(session.preparing) }
                         }
                         if !r.folders.isEmpty { OpenWithButton(session: session) }
                         if session.mounted { Button(L("Eject", "Auswerfen")) { Task { await session.eject() } }.buttonStyle(SideButton()) }

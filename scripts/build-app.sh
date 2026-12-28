@@ -29,7 +29,6 @@ cp LICENSE "$APP/Contents/Resources/" 2>/dev/null || true
 cp .build/checkouts/Sparkle/LICENSE "$APP/Contents/Resources/Sparkle-LICENSE.txt"
 mkdir -p "$APP/Contents/Resources/Fonts"
 cp assets/fonts/* "$APP/Contents/Resources/Fonts/"
-ditto assets/lightroom/Rawkive.lrplugin "$APP/Contents/Resources/Rawkive.lrplugin"
 icons="$(mktemp -d)"
 swift scripts/make-icon.swift assets/rawkive-app-icon.svg "$icons/Rawkive.iconset"
 iconutil -c icns "$icons/Rawkive.iconset" -o "$APP/Contents/Resources/Rawkive.icns"

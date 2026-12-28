@@ -355,14 +355,12 @@ struct CardPanelView: View {
             if r.mainFailures > 0 { Text(L("Not copied: \(files(r.mainFailures)). Nothing was deleted.", "Nicht kopiert: \(files(r.mainFailures)). Es wurde nichts gelöscht.")) }
             if let d = session.deletion { Text(L("Originals deleted: \(d.deleted), kept: \(d.kept.count).", "Originale gelöscht: \(d.deleted), behalten: \(d.kept.count).")) }
             Text(session.cardNote(r))
-            EditorNote(session: session, height: 36)
         }.font(.lexend(14)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
         HStack(spacing: 8) {
             Button(L("Details", "Details")) { openMain() }.buttonStyle(SideButton(height: 36))
             Spacer()
             if !r.isComplete, session.mounted { Button(L("Import the Rest", "Rest importieren")) { Task { await session.importRest() } }.buttonStyle(MainButton(height: 36)) }
             else if !r.folders.isEmpty {
-                if let e = session.job.openIn { Button(L("Open in \(e.title)", "In \(e.title) öffnen")) { Task { await session.prepare(e) } }.buttonStyle(SideButton(height: 36)).disabled(session.preparing) }
                 Button(session.homes.count > 1 ? L("Open Folders", "Ordner öffnen") : L("Open Folder", "Ordner öffnen")) { session.openFolders(); close() }.buttonStyle(MainButton(height: 36))
             }
         }

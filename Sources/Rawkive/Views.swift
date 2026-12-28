@@ -208,7 +208,6 @@ struct SettingsView: View {
                     Button(L("Add", "Hinzufügen")) { for e in parseExtensions(newExtension) { model.settings.customExtensions[e] = newCategory }; newExtension = "" }.disabled(parseExtensions(newExtension).isEmpty)
                 }
             }
-            PlugInSection()
             HelpSection()
             Section("Updates") {
                 if Updates.shared.isAvailable {

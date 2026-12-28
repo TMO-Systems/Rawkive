@@ -57,11 +57,6 @@ final class CardSession: Identifiable {
     /// The folders of the last full comparison.
     private(set) var comparedFolders: [String] = []
     var message: String?
-    /// What to do in the editor that got the project.
-    var editorNote: String?
-    var preparing = false
-    /// Waits for permission to add the plug-in to Lightroom.
-    var asksForPlugIn = false
     /// The user picked the template, so other cards of the same job use it too.
     private(set) var chosen = false
     /// Taken over from an import that was interrupted.
@@ -376,7 +371,7 @@ final class CardSession: Identifiable {
         // What is missing belongs to the same project.
         let r = result
         if r?.isComplete == false, hasProject, let title { existingProject = title }
-        result = nil; deletion = nil; message = nil; editorNote = nil; asksForPlugIn = false; title = nil
+        result = nil; deletion = nil; message = nil; title = nil
         if r?.isComplete == true { leftOut = [] }
         if !mounted { model.dismiss(self) }
     }
@@ -405,7 +400,7 @@ final class CardSession: Identifiable {
     /// - Parameter again: also copies what is already there.
     func copy(again: Bool = false) async {
         guard phase == .ready, let contents else { return }
-        askingForName = false; phase = .copying; message = nil; lastError = nil; editorNote = nil; asksForPlugIn = false; result = nil; deletion = nil; comparison = nil; progress = WorkProgress(); paused = false; clock = WorkClock(); emptyFolders = []; labels = [:]; homes = []; backupHomes = []; missedBackups = job.backups.filter { leftOut.contains($0.id) }; title = nil; listing = FolderListing()
+        askingForName = false; phase = .copying; message = nil; lastError = nil; result = nil; deletion = nil; comparison = nil; progress = WorkProgress(); paused = false; clock = WorkClock(); emptyFolders = []; labels = [:]; homes = []; backupHomes = []; missedBackups = job.backups.filter { leftOut.contains($0.id) }; title = nil; listing = FolderListing()
         let token = CancelToken(); cancel = token
         let job = active, planner = planner(), report = reporter(), use = CardUse()
         self.use = use
@@ -466,8 +461,6 @@ final class CardSession: Identifiable {
                 ? (verify ? L("Copied and verified: \(files(copied.copied)).", "Kopiert und geprüft: \(files(copied.copied)).") : L("Copied: \(files(copied.copied)).", "Kopiert: \(files(copied.copied))."))
                 : L("Copying did not finish completely.", "Nicht alles konnte kopiert werden."))
             announce(copied.isComplete ? L("Import finished", "Import fertig") : L("Import not complete", "Import unvollständig"))
-            // With several cards, the project is ready after the last one.
-            if copied.isComplete, let editor = job.openIn, model.waitingCards.isEmpty, !model.isBusy { await prepare(editor) }
         }
     }
 

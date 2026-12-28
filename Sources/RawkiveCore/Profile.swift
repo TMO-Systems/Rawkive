@@ -135,8 +135,6 @@ public struct Profile: Codable, Hashable, Identifiable, Sendable {
     /// Reads every copy back and compares it. Deleting always does that.
     public var verifyCopies = true
     public var startImmediately = false
-    /// Gets the finished project after an import.
-    public var openIn: Editor?
 
     public init(name: String, folders: [FolderNode] = []) {
         self.name = name; self.folders = folders
@@ -145,7 +143,7 @@ public struct Profile: Codable, Hashable, Identifiable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, name, autoDevices, mode, basePath, categoryPaths, rules, cardPaths, folders
         case categories, excludedExtensions, skipKnown, skipAnywhere, renameEnabled, renamePattern, deleteAfterCopy, deleteInCloud, ejectAfterCopy
-        case places, verifyCopies, startImmediately, skipPreviews, skipThumbnails, backups, backupOrder, openIn
+        case places, verifyCopies, startImmediately, skipPreviews, skipThumbnails, backups, backupOrder
     }
     /// Up to 0.20 there was one second copy.
     private enum OldKeys: String, CodingKey { case secondPath }
@@ -173,8 +171,6 @@ public struct Profile: Codable, Hashable, Identifiable, Sendable {
             // The same file has to give the same template every time it is read.
             backups = [BackupPlace(id: id, path: old)]
         }
-        // Other versions may know other editors, such as DaVinci Resolve up to 0.21.1.
-        openIn = try? c.decodeIfPresent(Editor.self, forKey: .openIn)
         if mode == .perCategory {
             // Older versions had one path per type, all with the same subfolders.
             for category in MediaCategory.allCases {

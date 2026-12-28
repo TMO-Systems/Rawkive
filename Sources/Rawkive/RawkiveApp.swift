@@ -101,6 +101,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         if Bundle.main.bundleIdentifier != nil { UNUserNotificationCenter.current().delegate = self }
         _ = Updates.shared
         model.start()
+        if ProcessInfo.processInfo.environment["RAWKIVE_DATA"] == nil {
+            Task.detached(priority: .utility) { OldPlugIn.remove(from: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]) }
+        }
         // Before the setup is done, the window always opens.
         if startedQuietly || model.mac.startHidden, model.settings.onboarded { rest() } else { show() }
     }

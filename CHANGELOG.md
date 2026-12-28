@@ -2,6 +2,10 @@
 
 What changes for users. Dates are year-month-day.
 
+## Unreleased
+
+- The hand-over to Lightroom Classic is gone. Importing the project folder in Lightroom is quicker and offers more. Templates stay, and Rawkive removes its plug-in by itself
+
 ## 0.21.3 (2026-12-28)
 
 - Templates have a visible button to delete them. A right-click on a template works, too

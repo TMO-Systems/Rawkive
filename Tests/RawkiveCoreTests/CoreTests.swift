@@ -967,44 +967,48 @@ final class Sandbox {
     }
 }
 
-@Suite struct Editors {
-    private func project() throws -> URL {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("A & B")
-        for p in ["Video/Cam 1/C1.MP4", "Video/Cam 1/C1.XML", "Video/C2.MOV", "Ton/Z1.WAV", "RAW/P1.ARW", ".hidden/C9.MP4"] {
-            let u = root.appendingPathComponent(p)
-            try FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data("x".utf8).write(to: u)
-        }
-        return root
-    }
-
-    @Test func lightroomGetsBothSpellingsOfAnUmlaut() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), u = root.appendingPathComponent("B\u{FC}/P1.ARW")
-        try FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("x".utf8).write(to: u)
-        let line = HandOff(name: "A", homes: [root]).lightroomJob().split(separator: "\n")[1].split(separator: "\t")
-        #expect(line.count == 3 && line[1] == line[2] && !line[1].utf8.elementsEqual(line[2].utf8))
-    }
-
-    @Test func lightroomGetsPhotosWithTheirFolder() throws {
-        let root = try project(), job = HandOff(name: "Hochzeit", homes: [root]).lightroomJob()
-        let lines = job.split(separator: "\n").map(String.init)
-        #expect(lines.first == "Hochzeit" && lines.count == 4 && lines.contains { $0.hasPrefix("RAW\t") && $0.hasSuffix("/RAW/P1.ARW") })
-    }
-
-    @Test func removedEditorKeepsTheTemplate() throws {
+/// The hand-over to other apps existed up to 0.21.3.
+@Suite struct RemovedHandOver {
+    @Test func oldTemplatesStayComplete() throws {
         func json(_ editor: String) -> String { #"{"name":"Dreh","basePath":"/A","renameEnabled":true,"openIn":"\#(editor)"}"# }
-        func read(_ editor: String) throws -> Profile { try JSONDecoder().decode(Profile.self, from: Data(json(editor).utf8)) }
-        let old = try read("resolve")
-        #expect(old.openIn == nil && old.name == "Dreh" && old.basePath == "/A" && old.renameEnabled)
-        #expect(try read("lightroom").openIn == .lightroom)
-
+        for editor in ["resolve", "lightroom"] {
+            let old = try JSONDecoder().decode(Profile.self, from: Data(json(editor).utf8))
+            #expect(old.name == "Dreh" && old.basePath == "/A" && old.renameEnabled)
+        }
         // The same in a file for several Macs.
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
         defer { try? FileManager.default.removeItem(at: file) }
         try Data(#"{"version":5,"settings":{},"profiles":[\#(json("resolve")),\#(json("lightroom"))]}"#.utf8).write(to: file)
         let shared = try #require(try SharedConfig.read(file))
-        #expect(shared.profiles.map(\.openIn) == [nil, .lightroom] && shared.profiles.allSatisfy { $0.basePath == "/A" })
+        #expect(shared.profiles.count == 2 && shared.profiles.allSatisfy { $0.basePath == "/A" })
+    }
+
+    @Test func removesOnlyItsOwnPlugIn() throws {
+        let support = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: support) }
+        let modules = "Adobe/Lightroom/Modules/"
+        func put(_ path: String, _ text: String = "x") throws {
+            let u = support.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: u)
+        }
+        func exists(_ path: String) -> Bool { FileManager.default.fileExists(atPath: support.appendingPathComponent(path).path) }
+        #expect(!OldPlugIn.remove(from: support))
+
+        // A plug-in of the same name from someone else stays.
+        try put(modules + "Rawkive.lrplugin/Info.lua", "return { LrToolkitIdentifier = \"com.example.other\" }")
+        #expect(!OldPlugIn.remove(from: support) && exists(modules + "Rawkive.lrplugin/Info.lua"))
+
+        try put(modules + "Rawkive.lrplugin/Info.lua", "return { LrToolkitIdentifier = \"io.github.tmo-systems.rawkive.lightroom\" }")
+        for p in [modules + "Rawkive.lrplugin/Jobs.lua", modules + "Other.lrplugin/Info.lua", "Rawkive/Lightroom/1.job", "Rawkive/profiles.json"] { try put(p) }
+        #expect(OldPlugIn.remove(from: support))
+        #expect(!exists(modules + "Rawkive.lrplugin") && !exists("Rawkive/Lightroom"))
+        #expect(exists(modules + "Other.lrplugin/Info.lua") && exists("Rawkive/profiles.json"))
+
+        // Something unknown next to the jobs stays, too.
+        try put("Rawkive/Lightroom/1.job"); try put("Rawkive/Lightroom/note.txt")
+        OldPlugIn.remove(from: support)
+        #expect(!exists("Rawkive/Lightroom/1.job") && exists("Rawkive/Lightroom/note.txt"))
     }
 }
 

@@ -522,10 +522,6 @@ struct RunEditor: View {
                 if s.isEnough { Text(room(s)).font(.lexend(13)).foregroundStyle(Theme.muted) }
                 else { Notice(text: L("Not enough space. ", "Zu wenig Speicherplatz. ") + room(s), icon: "exclamationmark.triangle.fill") }
             }
-            VStack(alignment: .leading, spacing: 6) {
-                Text(L("Afterwards open the project with", "Danach Projekt öffnen mit")).font(.lexend(13, .medium))
-                EditorField(editor: $session.job.openIn, height: small ? 36 : 48)
-            }
             HStack(spacing: 16) {
                 Button { withAnimation(.easeInOut(duration: 0.25)) { open.toggle() } } label: {
                     HStack(spacing: 6) {

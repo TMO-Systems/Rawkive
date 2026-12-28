@@ -57,11 +57,6 @@ struct TemplatesView: View {
                         BackupsField(profile: p)
                         Text(L("Every file also goes to these places and is checked there. Rawkive reads from the card or from the main place, whichever is faster.", "Jede Datei kommt auch an diese Orte und wird dort geprüft. Rawkive liest dafür von der Karte oder vom Hauptort, je nachdem, was schneller ist.")).font(.lexend(13)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                     }.id(id)
-                    VStack(alignment: .leading, spacing: 12) {
-                        Heading(L("Afterwards open the project with", "Danach Projekt öffnen mit"))
-                        EditorField(editor: p.openIn, height: 48)
-                        if p.wrappedValue.openIn != nil { Text(L("Adds the photos to the open catalog, with one collection per folder. They stay where they are.", "Nimmt die Fotos in den geöffneten Katalog auf, mit einer Sammlung je Ordner. Sie bleiben, wo sie sind.")).font(.lexend(13)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true) }
-                    }.id(id)
                     FileNameEditor(profile: p, sample: sample)
                     VStack(alignment: .leading, spacing: 0) {
                         Heading(L("When a card is inserted", "Beim Einstecken einer Karte")).padding(.bottom, 4)

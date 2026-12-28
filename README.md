@@ -57,7 +57,6 @@
 - Keeps together what belongs together: RAW + JPG, flight data, previews and both lenses of a 360° recording.
 - Leaves out the thumbnails or preview videos of the camera if you like.
 - Takes several cards one after the other and waits in the background if you like.
-- Hands the finished project over to Lightroom Classic, in the order of your folders.
 - Shares templates between your Macs through one file, for example in a cloud drive.
 
 | Choose folders per template | Everything verified |
@@ -77,7 +76,7 @@ You need macOS 14 or later, on Apple silicon or Intel.
 
 After that, Rawkive updates itself. macOS may ask again for access to memory cards after an update.
 
-**Uninstall:** switch off **Start at login** in the settings, quit Rawkive and move it to the trash. To remove templates and history too, delete `~/Library/Application Support/Rawkive`. If you use Lightroom Classic, remove its plug-in in the settings of Rawkive first.
+**Uninstall:** switch off **Start at login** in the settings, quit Rawkive and move it to the trash. To remove templates and history too, delete `~/Library/Application Support/Rawkive`.
 
 ## How to use it
 
@@ -113,10 +112,6 @@ No. Size, time and samples of the contents all have to match. For files that are
 
 **What happens to files Rawkive does not know?**
 They stay on the card and are never deleted. Rawkive tells you how many there are. It says nothing about small files that cameras make for themselves, such as DAT, BIN, LOG or TXT.
-
-**How do I get a project into Lightroom Classic?**
-Choose Lightroom Classic next to the import or in the template, or click it in the result.
-Photos and videos appear in the open catalog, with one collection per folder. The files stay where they are. This needs a small plug-in, and Rawkive asks before it adds it.
 
 **Rawkive quits when I close the window. Why?**
 It normally keeps running and waits for cards. Some utilities quit every app when its last window closes, for example “Auto Quit” in Vorssaint. Add Rawkive to the exceptions there.
