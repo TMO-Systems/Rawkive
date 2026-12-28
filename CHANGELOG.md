@@ -2,9 +2,9 @@
 
 What changes for users. Dates are year-month-day.
 
-## Unreleased
+## 0.21.1 (2026-12-28)
 
-First public version. Please start with a card whose recordings you have already saved elsewhere, and leave **Delete originals** off until you trust the result.
+First version to try out. Please start with a card whose recordings you have already saved elsewhere, and leave **Delete originals** off until you trust the result.
 
 - Detects cards from cameras, drones, 360° cameras, action cams, cinema cameras and audio recorders, and loads the matching template
 - Copies into a new or existing project, checks every copy by SHA-256 and never replaces a file
