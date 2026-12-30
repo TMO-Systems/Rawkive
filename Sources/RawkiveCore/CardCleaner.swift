@@ -28,8 +28,9 @@ public struct CompareResult: Sendable {
     /// Files that stay because they were protected in the camera.
     public var protected: Int { groups.filter { $0.status != .missing && $0.group.isProtected }.reduce(0) { $0 + $1.group.files.count } }
     /// - Parameter cloud: also files whose copy is only in the cloud, if the user accepts that.
-    public func removable(cloud: Bool) -> [VerifiedPair] {
-        cloud ? groups.filter { !$0.group.isProtected }.flatMap { !$0.withCloud.isEmpty ? $0.withCloud : $0.status == .present ? $0.found : [] } : removable
+    /// - Parameter protected: also recordings that were protected in the camera, if the user wants that.
+    public func removable(cloud: Bool, protected: Bool = false) -> [VerifiedPair] {
+        groups.filter { protected || !$0.group.isProtected }.flatMap { cloud && !$0.withCloud.isEmpty ? $0.withCloud : $0.status == .present ? $0.found : [] }
     }
 }
 
@@ -147,11 +148,11 @@ public enum CardCleaner {
     }
 
     /// After copying: only complete groups may go, so half a recording never stays behind.
-    public static func removable(after copy: CopyResult, plan: [PlannedGroup]) -> [VerifiedPair] {
+    public static func removable(after copy: CopyResult, plan: [PlannedGroup], protected: Bool = false) -> [VerifiedPair] {
         let pairs = Dictionary((copy.verified + copy.accepted).map { ($0.source.id, $0) }, uniquingKeysWith: { a, _ in a })
         return plan.flatMap { planned -> [VerifiedPair] in
-            // The user protected it in the camera, so nothing of it goes. The camera needs its own files.
-            if planned.group.isProtected || planned.files.contains(where: \.file.isExtra) { return [] }
+            // The user protected it in the camera, so nothing of it goes unless that is wanted. The camera needs its own files.
+            if planned.group.isProtected && !protected || planned.files.contains(where: \.file.isExtra) { return [] }
             let found = planned.files.compactMap { pairs[$0.file.id] }
             let ids = Set(found.map(\.source.id))
             let complete = found.count == planned.files.count && planned.group.primaries.allSatisfy { ids.contains($0.id) }
@@ -160,8 +161,9 @@ public enum CardCleaner {
     }
 
     /// Deletes card files for good. Each one is kept if it or its copy changed since the comparison.
+    /// - Parameter protected: also files that were protected in the camera. Without it they stay, even if they are in the list.
     /// - Parameter requireOtherVolume: only tests turn this off.
-    public static func delete(_ pairs: [VerifiedPair], cardRoot: URL, requireOtherVolume: Bool = true, cancel: CancelToken = CancelToken()) -> CleanResult {
+    public static func delete(_ pairs: [VerifiedPair], cardRoot: URL, protected: Bool = false, requireOtherVolume: Bool = true, cancel: CancelToken = CancelToken()) -> CleanResult {
         var result = CleanResult()
         let root = cardRoot.canonical.path + "/"
         // Copies made by another program may not have their names on the drive yet.
@@ -188,7 +190,17 @@ public enum CardCleaner {
             if !doubtful.isEmpty {
                 guard let again = try? CopyEngine().compare(pair.source, doubtful, cancel), !again.copies.contains(where: { $0 == nil }) else { keep("copy changed or missing"); continue }
             }
-            guard unlink(pair.source.url.path) == 0 else { keep(String(cString: strerror(errno))); continue }
+            // The mark is asked for now, because it decides about deleting.
+            var now = stat()
+            guard lstat(pair.source.url.path, &now) == 0 else { keep(String(cString: strerror(errno))); continue }
+            let locked = now.st_flags & UInt32(UF_IMMUTABLE) != 0
+            if locked, !protected { keep("protected in the camera"); continue }
+            if locked, chflags(pair.source.url.path, now.st_flags & ~UInt32(UF_IMMUTABLE)) != 0 { keep(String(cString: strerror(errno))); continue }
+            guard unlink(pair.source.url.path) == 0 else {
+                let reason = String(cString: strerror(errno))
+                if locked { chflags(pair.source.url.path, now.st_flags) }
+                keep(reason); continue
+            }
             result.deleted += 1
             result.deletedBytes += source.size
         }

@@ -56,6 +56,7 @@
 - Recognizes the device and loads the matching template.
 - Skips what is already there.
 - Imports only a part if you like: certain days, the newest day, or the recordings you protected in the camera. What stays behind is never deleted, and Rawkive tells you about it.
+- Keeps originals on the card that you protected in the camera. If you want them deleted, too, Rawkive warns you first. You can turn that warning off.
 - Keeps together what belongs together: RAW + JPG, flight data, previews and both lenses of a 360° recording.
 - Leaves out the thumbnails or preview videos of the camera if you like.
 - Takes several cards one after the other and waits in the background if you like.

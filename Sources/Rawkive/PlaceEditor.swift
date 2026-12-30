@@ -615,6 +615,13 @@ struct ChoiceField: View {
     var body: some View { DayChips(profile: $session.job, small: small, session: session) }
 }
 
+/// The name of the choice, the same everywhere.
+var protectedChoice: String { L("Also delete protected recordings", "Auch geschützte Aufnahmen löschen") }
+var protectedRule: String { L("Those you protected in the camera. As always, only with a verified copy.", "Die du in der Kamera geschützt hast. Wie immer nur mit geprüfter Kopie.") }
+func protectedGoes(_ n: Int) -> String {
+    L("\(files(n)) \(n == 1 ? "belongs" : "belong") to recordings that you protected in the camera. Deleting them from the card cannot be undone.", n == 1 ? "1 Datei gehört zu einer Aufnahme, die du in der Kamera geschützt hast. Sie wird endgültig von der Karte gelöscht." : "\(n) Dateien gehören zu Aufnahmen, die du in der Kamera geschützt hast. Sie werden endgültig von der Karte gelöscht.")
+}
+
 /// Why originals stay although they were copied.
 func protectedStays(_ n: Int) -> String {
     L("\(files(n)) \(n == 1 ? "stays" : "stay") on the card, because the recording was protected in the camera.", n == 1 ? "1 Datei bleibt auf der Karte, weil die Aufnahme in der Kamera geschützt wurde." : "\(n) Dateien bleiben auf der Karte, weil die Aufnahmen in der Kamera geschützt wurden.")

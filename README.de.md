@@ -56,6 +56,7 @@
 - Erkennt das Gerät und lädt die passende Vorlage.
 - Überspringt, was schon da ist.
 - Importiert auf Wunsch nur einen Teil: bestimmte Tage, den neuesten Tag oder die Aufnahmen, die du in der Kamera geschützt hast. Was zurückbleibt, wird nie gelöscht, und Rawkive weist dich darauf hin.
+- Lässt Originale auf der Karte, die du in der Kamera geschützt hast. Sollen sie auch weg, warnt Rawkive vorher. Die Warnung lässt sich ausschalten.
 - Hält zusammen, was zusammengehört: RAW + JPG, Flugdaten, Vorschauen und beide Linsen einer 360°-Aufnahme.
 - Lässt auf Wunsch die Vorschaubilder oder Vorschauvideos der Kamera weg.
 - Arbeitet mehrere Karten nacheinander ab und wartet auf Wunsch im Hintergrund.

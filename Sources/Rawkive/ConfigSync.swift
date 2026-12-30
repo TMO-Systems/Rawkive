@@ -265,6 +265,8 @@ extension SharedConfig.Risk {
         case .starts(let t): L("“\(short(t))” starts right away", "„\(short(t))“ startet sofort")
         case .unchecked(let t): L("“\(short(t))” no longer checks copies", "„\(short(t))“ prüft Kopien nicht mehr")
         case .noBackup(let t, let path): L("“\(short(t))” no longer makes a backup in \(path)", "„\(short(t))“ macht kein Backup mehr nach \(path)")
+        case .deletesProtected(let t): L("“\(short(t))” also deletes originals that were protected in the camera", "„\(short(t))“ löscht auch Originale, die in der Kamera geschützt wurden")
+        case .noWarning(let t): L("“\(short(t))” does not warn before deleting protected originals", "„\(short(t))“ warnt nicht, bevor geschützte Originale gelöscht werden")
         case .partial(let t): L("“\(short(t))” no longer imports the whole card", "„\(short(t))“ importiert nicht mehr die ganze Karte")
         case .leavesOut(let t, let types): L("“\(short(t))” no longer imports: \(short(types))", "„\(short(t))“ importiert nicht mehr: \(short(types))")
         case .copiesRightAway: L("New cards are copied right away", "Neue Karten werden sofort kopiert")

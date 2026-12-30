@@ -68,6 +68,8 @@ struct TemplatesView: View {
                             Text(L("Only files with a verified copy are deleted, and only after your click. With backups, all of them have to be verified. This cannot be undone.", "Gelöscht werden nur Dateien mit geprüfter Kopie, und erst nach deinem Klick. Gibt es Backups, müssen alle geprüft sein. Das lässt sich nicht rückgängig machen.")).font(.lexend(13)).foregroundStyle(Theme.muted).padding(.top, 12).fixedSize(horizontal: false, vertical: true)
                             Toggle(isOn: p.deleteInCloud) { Text(cloudChoice); Hint(cloudRule).fixedSize(horizontal: false, vertical: true) }.padding(.vertical, 14)
                             Line()
+                            ProtectedToggles(profile: p).padding(.vertical, 14)
+                            Line()
                         }
                     }
                     VStack(alignment: .leading, spacing: 12) {

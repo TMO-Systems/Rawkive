@@ -203,7 +203,7 @@ final class AppModel {
         while let next = waitingCards.filter({ !tried.contains($0.id) }).min(by: { !$0.needsName && $1.needsName }) {
             tried.insert(next.id)
             await next.start()
-            if next.askingForName { page = .card(next.id); return }
+            if next.askingForName || next.askingAboutProtected { page = .card(next.id); return }
             if next.result?.cancelled != false { return }
             // The project of this card is now set for the others, and their numbers are counted again.
             for s in sessions { await s.settle() }

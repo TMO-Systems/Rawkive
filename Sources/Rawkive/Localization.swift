@@ -64,7 +64,7 @@ func localizedReason(_ reason: String) -> String {
     }
     return [
         "changed while reading": "hat sich beim Lesen verändert", "checksum mismatch": "Prüfsumme stimmt nicht",
-        "not on the card": "liegt nicht auf der Karte", "changed on the card": "wurde auf der Karte verändert",
+        "protected in the camera": "in der Kamera geschützt", "not on the card": "liegt nicht auf der Karte", "changed on the card": "wurde auf der Karte verändert",
         "copy changed or missing": "Kopie fehlt oder wurde verändert", "same file": "ist dieselbe Datei",
         "copy is on the same volume": "Kopie liegt auf demselben Laufwerk",
         "Permission denied": "Zugriff verweigert", "No space left on device": "kein Speicherplatz mehr",

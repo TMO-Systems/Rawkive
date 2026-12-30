@@ -1070,6 +1070,27 @@ final class Sandbox {
         #expect(compared.protected == 2 && !compared.removable.contains { $0.source.name.hasPrefix("D2_1") } && !compared.removable(cloud: true).contains { $0.source.name.hasPrefix("D2_1") } && !compared.removable.isEmpty)
     }
 
+    @Test func protectedOnesGoOnlyIfWanted() throws {
+        let s = try card(); defer { unlock(s) }
+        let c = try CardScanner.scan(s.card), plan = try planner(s.profile()).plan(c)
+        let r = CopyEngine().run(plan, cancel: CancelToken()) { _ in }, locked = s.card.appendingPathComponent("DCIM/100MSDCF/D2_1.JPG")
+        let all = CardCleaner.removable(after: r, plan: plan, protected: true)
+        #expect(all.contains { $0.source.name == "D2_1.JPG" } && all.contains { $0.source.name == "D2_1.ARW" })
+        // Even in the list, the marked file stays without permission.
+        let pair = all.filter { $0.source.name == "D2_1.JPG" }
+        let kept = CardCleaner.delete(pair, cardRoot: s.card, requireOtherVolume: false)
+        #expect(kept.deleted == 0 && kept.kept.map(\.reason) == ["protected in the camera"] && FileManager.default.fileExists(atPath: locked.path))
+        // A copy that is gone keeps the original and its mark.
+        let copy = pair[0].copy, aside = copy.appendingPathExtension("x")
+        try FileManager.default.moveItem(at: copy, to: aside)
+        #expect(CardCleaner.delete(pair, cardRoot: s.card, protected: true, requireOtherVolume: false).deleted == 0)
+        #expect(try locked.resourceValues(forKeys: [.isUserImmutableKey]).isUserImmutable == true)
+        try FileManager.default.moveItem(at: aside, to: copy)
+        let compared = try CardCleaner.compare(c, with: [s.target], cancel: CancelToken()) { _ in }
+        #expect(compared.removable(cloud: false, protected: true).count == compared.removable.count + 2)
+        #expect(CardCleaner.delete(pair, cardRoot: s.card, protected: true, requireOtherVolume: false).deleted == 1 && !FileManager.default.fileExists(atPath: locked.path))
+    }
+
     private func planner(_ p: Profile, _ project: String = "Hochzeit", card: String = "SONY_A") -> PathPlanner {
         var x = PathPlanner(profile: p, project: project, device: .camera, cardID: "C", fallbackDeviceName: "K"); x.cardName = card; return x
     }
@@ -1137,14 +1158,18 @@ final class Sandbox {
     }
 
     @Test func templatesKeepTheirChoice() throws {
-        var p = Profile(name: "A"); p.layout = .card; p.cardFolder = false; p.wholeCard = false; p.days = .last; p.onlyProtected = true
+        var p = Profile(name: "A"); p.layout = .card; p.cardFolder = false; p.wholeCard = false; p.days = .last; p.onlyProtected = true; p.deleteProtected = true; p.warnProtected = false
         #expect(try JSONDecoder().decode(Profile.self, from: JSONEncoder().encode(p)) == p)
         let old = try JSONDecoder().decode(Profile.self, from: Data(#"{"name":"Alt","basePath":"/A"}"#.utf8))
-        #expect(old.layout == .project && old.cardFolder && old.wholeCard && old.days == .all && !old.onlyProtected && !old.isPartial)
+        #expect(old.layout == .project && old.cardFolder && old.wholeCard && old.days == .all && !old.onlyProtected && !old.isPartial && !old.deleteProtected && old.warnProtected)
         // A shared file must not leave out recordings unnoticed.
         var q = old; q.days = .last
         let a = SharedConfig(settings: AppSettings(), profiles: [old]), b = SharedConfig(settings: AppSettings(), profiles: [q])
         #expect(SharedConfig.risks(from: a, to: b) == [.partial(template: "Alt")] && SharedConfig.risks(from: b, to: b).isEmpty)
+        var d = old; d.deleteProtected = true
+        let e = SharedConfig(settings: AppSettings(), profiles: [d]); d.warnProtected = false
+        let f = SharedConfig(settings: AppSettings(), profiles: [d])
+        #expect(SharedConfig.risks(from: a, to: e) == [.deletesProtected(template: "Alt")] && SharedConfig.risks(from: e, to: f) == [.noWarning(template: "Alt")] && SharedConfig.risks(from: f, to: e).isEmpty)
     }
 
     @Test func rulesForDevicesStillApply() throws {

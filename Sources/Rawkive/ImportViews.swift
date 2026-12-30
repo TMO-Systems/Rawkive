@@ -317,8 +317,9 @@ struct ReadyView: View {
             } else {
                 Button(deletes ? L("Import and Delete Originals", "Importieren und löschen") : L("Start Import", "Import starten")) { Task { await session.start() } }
                     .buttonStyle(MainButton()).keyboardShortcut(deletes ? nil : .defaultAction)
-                    .disabled(preview.problem != nil || preview.paths.isEmpty || session.nothingToDo)
+                    .disabled(preview.problem != nil || preview.paths.isEmpty || session.nothingToDo || session.askingAboutProtected)
             }
+            ProtectedWarning(session: session).frame(maxWidth: 340)
             VStack(alignment: .leading, spacing: 0) {
                 Line()
                 Toggle(isOn: $session.job.deleteAfterCopy) {
@@ -329,6 +330,10 @@ struct ReadyView: View {
                 Line()
                 if session.asksAboutCloud {
                     CloudToggle(session: session).padding(.vertical, 8).frame(minHeight: 48)
+                    Line()
+                }
+                if session.asksForProtected {
+                    ProtectedToggles(profile: $session.job).padding(.vertical, 8).frame(minHeight: 48)
                     Line()
                 }
                 Toggle(L("Eject the card", "Karte auswerfen"), isOn: $session.job.ejectAfterCopy).frame(minHeight: 48)
@@ -422,6 +427,38 @@ struct CloudToggle: View {
                     Hint(cloudRule)
                 }.fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+}
+
+/// Lets protected originals go, with or without a warning. For this import, or saved in the template.
+struct ProtectedToggles: View {
+    @Binding var profile: Profile
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Toggle(isOn: $profile.deleteProtected) { Text(protectedChoice); Hint(protectedRule).fixedSize(horizontal: false, vertical: true) }
+            if profile.deleteProtected {
+                Toggle(isOn: $profile.warnProtected) {
+                    Text(L("Warn before that", "Vorher warnen"))
+                    Hint(profile.warnProtected ? L("Rawkive asks before every import that would delete protected originals.", "Rawkive fragt vor jedem Import nach, der geschützte Originale löschen würde.")
+                         : L("Protected originals are deleted without asking again.", "Geschützte Originale werden ohne weitere Nachfrage gelöscht.")).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+}
+
+/// Asks before protected originals are deleted.
+struct ProtectedWarning: View {
+    let session: CardSession
+    var body: some View {
+        if session.askingAboutProtected {
+            VStack(alignment: .leading, spacing: 10) {
+                Notice(text: protectedGoes(session.protectedChosen), icon: "exclamationmark.triangle.fill")
+                Button(L("Delete Protected Ones, Too", "Auch geschützte löschen")) { Task { await session.answerProtected(delete: true) } }.buttonStyle(SideButton(height: 36))
+                Button(L("Keep Protected Ones", "Geschützte behalten")) { Task { await session.answerProtected(delete: false) } }.buttonStyle(SideButton(height: 36))
+                Button(L("Cancel", "Abbrechen")) { session.cancelProtected() }.buttonStyle(QuietButton()).font(.lexend(13))
+            }.onAppear { announce(protectedGoes(session.protectedChosen)) }
         }
     }
 }

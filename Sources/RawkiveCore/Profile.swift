@@ -131,6 +131,10 @@ public struct Profile: Codable, Hashable, Identifiable, Sendable {
     public var deleteAfterCopy = false
     /// Originals also go if their copy is only in the cloud, where nobody can check it without a download.
     public var deleteInCloud = false
+    /// Also deletes originals that were protected in the camera.
+    public var deleteProtected = false
+    /// Asks before every import that would delete protected originals.
+    public var warnProtected = true
     public var ejectAfterCopy = true
     /// Reads every copy back and compares it. Deleting always does that.
     public var verifyCopies = true
@@ -153,7 +157,7 @@ public struct Profile: Codable, Hashable, Identifiable, Sendable {
         case id, name, autoDevices, mode, basePath, categoryPaths, rules, cardPaths, folders
         case categories, excludedExtensions, skipKnown, skipAnywhere, renameEnabled, renamePattern, deleteAfterCopy, deleteInCloud, ejectAfterCopy
         case places, verifyCopies, startImmediately, skipPreviews, skipThumbnails, backups, backupOrder
-        case layout, cardFolder, wholeCard, days, onlyProtected
+        case layout, cardFolder, wholeCard, days, onlyProtected, deleteProtected, warnProtected
     }
     /// Up to 0.20 there was one second copy.
     private enum OldKeys: String, CodingKey { case secondPath }
@@ -178,6 +182,7 @@ public struct Profile: Codable, Hashable, Identifiable, Sendable {
         skipThumbnails = try get(.skipThumbnails, skipPreviews); backupOrder = try get(.backupOrder, backupOrder)
         layout = try get(.layout, layout); cardFolder = try get(.cardFolder, cardFolder); wholeCard = try get(.wholeCard, wholeCard)
         days = try get(.days, days); onlyProtected = try get(.onlyProtected, onlyProtected)
+        deleteProtected = try get(.deleteProtected, deleteProtected); warnProtected = try get(.warnProtected, warnProtected)
         if let all = try c.decodeIfPresent([BackupPlace].self, forKey: .backups) { backups = all }
         else if let old = try decoder.container(keyedBy: OldKeys.self).decodeIfPresent(String.self, forKey: .secondPath), !old.isEmpty {
             // The same file has to give the same template every time it is read.

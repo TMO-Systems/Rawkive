@@ -66,13 +66,14 @@ struct TidyView: View {
                 Button(L("Compare", "Abgleichen")) { Task { await session.compare(with: model.settings.compareFolders); if let c = session.comparison { filter = first(c) } } }
                     .buttonStyle(MainButton()).disabled(model.settings.compareFolders.isEmpty)
                 Spacer()
-                if let pairs = session.comparison?.removable(cloud: session.job.deleteInCloud), !pairs.isEmpty {
+                if let pairs = session.comparison?.removable(cloud: session.job.deleteInCloud, protected: session.job.deleteProtected), !pairs.isEmpty {
                     Button(pairs.contains(where: \.isUnread) ? L("Delete Files (\(pairs.count))…", "Dateien löschen (\(pairs.count)) …") : L("Delete Saved Files (\(pairs.count))…", "Gesicherte Dateien löschen (\(pairs.count)) …"), role: .destructive) { confirming = true }
                         .buttonStyle(SideButton()).disabled(session.volume.readOnly)
                         .confirmationDialog(L("Delete \(files(pairs.count)) from “\(session.volume.name)”?", "\(files(pairs.count)) von „\(session.volume.name)“ löschen?"), isPresented: $confirming) {
-                            Button(L("Delete for Good", "Endgültig löschen"), role: .destructive) { Task { await session.deleteCompared(cloud: session.job.deleteInCloud) } }
+                            Button(L("Delete for Good", "Endgültig löschen"), role: .destructive) { Task { await session.deleteCompared(cloud: session.job.deleteInCloud, protected: session.job.deleteProtected) } }
                         } message: {
-                            Text((pairs.contains { $0.backupCopies.count < session.job.backups.count } ? L("The template wants backups, but only one copy was looked for. ", "Die Vorlage will Backups, gesucht wurde aber nur eine Kopie. ") : "") + unread(pairs) + L("\(bytes(pairs.reduce(0) { $0 + $1.source.size })). Copies are in: \(places(pairs)). This cannot be undone.", "\(bytes(pairs.reduce(0) { $0 + $1.source.size })). Kopien liegen in: \(places(pairs)). Das lässt sich nicht rückgängig machen."))
+                            let locked = session.job.deleteProtected ? session.comparison?.protected ?? 0 : 0
+                            Text((locked > 0 ? protectedGoes(locked) + " " : "") + (pairs.contains { $0.backupCopies.count < session.job.backups.count } ? L("The template wants backups, but only one copy was looked for. ", "Die Vorlage will Backups, gesucht wurde aber nur eine Kopie. ") : "") + unread(pairs) + L("\(bytes(pairs.reduce(0) { $0 + $1.source.size })). Copies are in: \(places(pairs)). This cannot be undone.", "\(bytes(pairs.reduce(0) { $0 + $1.source.size })). Kopien liegen in: \(places(pairs)). Das lässt sich nicht rückgängig machen."))
                         }
                 }
             }.padding(.horizontal, 48).padding(.vertical, 24)
@@ -107,7 +108,11 @@ struct TidyView: View {
                 if old > 0 { Text(L("Copied before", "Früher kopiert") + " (\(old))").tag(CompareStatus.remembered) }
             }.pickerStyle(.segmented).labelsHidden()
             let unread = c.groups.flatMap(\.withCloud).filter(\.isUnread).count, stay = c.cloudOnly - (session.job.deleteInCloud ? unread : 0)
-            if c.protected > 0 { Notice(text: protectedStays(c.protected), icon: "lock.fill") }
+            if c.protected > 0 {
+                @Bindable var session = session
+                if !session.job.deleteProtected { Notice(text: protectedStays(c.protected), icon: "lock.fill") }
+                Toggle(isOn: $session.job.deleteProtected) { Text(protectedChoice); Text(protectedRule) }.disabled(session.volume.readOnly)
+            }
             if stay > 0 { Notice(text: cloudKeeps(stay, allowed: session.job.deleteInCloud), icon: "icloud") }
             if unread > 0 {
                 @Bindable var session = session

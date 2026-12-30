@@ -61,6 +61,8 @@ final class CardSession: Identifiable {
     var existingProject: String? { didSet { if existingProject != oldValue { askingForName = false; check(counts: false) } } }
     /// Set when an import was started without the project name that the template needs.
     private(set) var askingForName = false
+    /// Set when an import was started that would delete protected originals.
+    private(set) var askingAboutProtected = false
     /// Room on the drives this import goes to.
     private(set) var space: [DriveSpace] = []
     var newFiles = 0
@@ -127,6 +129,8 @@ final class CardSession: Identifiable {
     var deletes: Bool { job.deleteAfterCopy && !volume.readOnly && !leavesOut }
     /// The choice about copies in the cloud matters for this card.
     var asksAboutCloud: Bool { job.deleteAfterCopy && !volume.readOnly && !leavesOut && (inCloud > 0 || mainInCloud || job.deleteInCloud) }
+    /// The choice about protected originals matters for this card.
+    var asksForProtected: Bool { deletes && (protectedChosen > 0 || job.deleteProtected) }
     var leavesOut: Bool { job.backups.contains { leftOut.contains($0.id) } }
     /// The template without the backups that this import leaves out.
     var active: Profile { var p = job; p.backups.removeAll { $0.path.isEmpty || leftOut.contains($0.id) }; return p }
@@ -172,6 +176,7 @@ final class CardSession: Identifiable {
 
     /// Finds out which part of the card is imported.
     private func choose() {
+        askingAboutProtected = false
         guard let contents else { wanted = nil; wantedMarks = []; days = []; protectedFiles = 0; return }
         let p = active, part = contents.chosen(p, days: pickedDays)
         let extras = part.files.filter(\.isExtra) + (p.takesExtras ? part.extras : [])
@@ -181,6 +186,8 @@ final class CardSession: Identifiable {
         protectedFiles = contents.groups.filter(\.isProtected).flatMap(\.files).filter(p.includes).count
     }
 
+    /// Files of this import that were protected in the camera, with those that belong to them.
+    var protectedChosen: Int { wanted?.groups.filter(\.isProtected).flatMap(\.files).filter(job.includes).count ?? 0 }
     /// Only a part of the recordings was chosen, for this import or in the template.
     var isPart: Bool { pickedDays != nil || job.isPartial }
     /// Files that Rawkive knows and that do not go along, also previews.
@@ -449,13 +456,27 @@ final class CardSession: Identifiable {
 
     /// Starts the import, or first asks for the missing project name.
     func start(again: Bool = false) async {
-        if needsName { askingForName = true; wantsAgain = again } else { await copy(again: again) }
+        wantsAgain = again
+        if needsName { askingForName = true } else { await startNamed() }
     }
 
-    func startWithoutName() async { await copy(again: wantsAgain) }
+    func startWithoutName() async { await startNamed() }
+
+    /// Protected originals only go after a warning, unless the user turned it off.
+    private func startNamed() async {
+        if deletes, job.deleteProtected, job.warnProtected, protectedChosen > 0 { askingForName = false; askingAboutProtected = true } else { await copy(again: wantsAgain) }
+    }
+
+    /// The answer to the warning, for this import only.
+    func answerProtected(delete: Bool) async {
+        guard askingAboutProtected else { return }
+        await copy(again: wantsAgain, keepProtected: !delete)
+    }
+    func cancelProtected() { askingAboutProtected = false }
 
     /// - Parameter again: also copies what is already there.
-    func copy(again: Bool = false) async {
+    /// - Parameter keepProtected: protected originals stay this time, whatever the template says.
+    func copy(again: Bool = false, keepProtected: Bool = false) async {
         // "Today" may be another day by now.
         choose()
         guard phase == .ready, let contents = wanted, let all = self.contents else { return }
@@ -467,6 +488,7 @@ final class CardSession: Identifiable {
         let ledger = model.known, before = found, samples = samples, id = volume.id, folder = needsName || !hasProject ? nil : projectTitle
         let remove = deletes
         removes = remove
+        let protected = job.deleteProtected && !keepProtected
         let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Copying a card")
         defer { ProcessInfo.processInfo.endActivity(activity) }
 
@@ -516,8 +538,8 @@ final class CardSession: Identifiable {
             // Deleting needs a run without any problem.
             if remove, copied.isComplete {
                 phase = .deleting
-                keptProtected = plan.filter(\.group.isProtected).flatMap(\.files).count
-                await delete(CardCleaner.removable(after: copied, plan: plan))
+                keptProtected = protected ? 0 : plan.filter(\.group.isProtected).flatMap(\.files).count
+                await delete(CardCleaner.removable(after: copied, plan: plan, protected: protected), protected: protected)
             }
             model.log(HistoryEntry(kind: .copy, card: volume.name, profile: job.name, project: projectTitle, copied: copied.copied,
                                    alreadyThere: copied.alreadyThere, deleted: deletion?.deleted ?? 0, bytes: copied.copiedBytes,
@@ -531,9 +553,9 @@ final class CardSession: Identifiable {
         }
     }
 
-    private func delete(_ pairs: [VerifiedPair]) async {
+    private func delete(_ pairs: [VerifiedPair], protected: Bool) async {
         let root = volume.url
-        let done = await Task.detached { CardCleaner.delete(pairs, cardRoot: root) }.value, kept = Set(done.kept.map(\.path))
+        let done = await Task.detached { CardCleaner.delete(pairs, cardRoot: root, protected: protected) }.value, kept = Set(done.kept.map(\.path))
         deletion = done; deletedUnread = pairs.filter { $0.isUnread && !kept.contains($0.source.relativePath) }.count
     }
 
@@ -556,10 +578,11 @@ final class CardSession: Identifiable {
     }
 
     /// - Parameter cloud: also deletes originals whose copy is only in the cloud.
-    func deleteCompared(cloud: Bool) async {
-        guard phase == .ready, let pairs = comparison?.removable(cloud: cloud), !pairs.isEmpty else { return }
+    /// - Parameter protected: also deletes originals that were protected in the camera.
+    func deleteCompared(cloud: Bool, protected: Bool) async {
+        guard phase == .ready, let pairs = comparison?.removable(cloud: cloud, protected: protected), !pairs.isEmpty else { return }
         phase = .deleting
-        await delete(pairs)
+        await delete(pairs, protected: protected)
         comparison = nil
         if let d = deletion {
             model.log(HistoryEntry(kind: .clean, card: volume.name, deleted: d.deleted, bytes: d.deletedBytes, failures: d.kept))

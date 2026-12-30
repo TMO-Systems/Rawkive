@@ -315,7 +315,8 @@ struct CardPanelView: View {
     @ViewBuilder private var setup: some View {
         if session.contents != nil {
             let preview = session.preview
-            Fitting(limit: room + 480) {
+            // The question about protected originals takes its room from here.
+            Fitting(limit: room + (session.askingAboutProtected ? 270 : 480)) {
                 VStack(alignment: .leading, spacing: 16) {
             VStack(spacing: 8) {
                 if session.hasProject { ProjectBlock(title: "", text: $session.project, existing: $session.existingProject, profile: session.job, height: 38, missing: session.askingForName); NameNote(session: session) }
@@ -333,16 +334,19 @@ struct CardPanelView: View {
             Toggle(L("Delete originals afterwards", "Originale danach löschen"), isOn: $session.job.deleteAfterCopy).font(.lexend(14)).disabled(session.volume.readOnly)
                     if session.job.deleteAfterCopy, !session.volume.readOnly { DeleteHint(session: session) }
             if session.asksAboutCloud { CloudToggle(session: session).font(.lexend(14)) }
+            if session.asksForProtected { ProtectedToggles(profile: $session.job).font(.lexend(14)) }
             Toggle(L("Eject the card afterwards", "Karte danach auswerfen"), isOn: $session.job.ejectAfterCopy).font(.lexend(14))
                 }
             }
+            // Outside of the scrolling part, so nobody can miss it.
+            ProtectedWarning(session: session)
             HStack(spacing: 8) {
                 Button(L("Large window", "Großes Fenster")) { openMain() }.buttonStyle(SideButton(height: 36))
                 Spacer()
                 if session.nothingToDo { Button(L("Eject", "Auswerfen")) { Task { await session.eject() } }.buttonStyle(MainButton(height: 36)) }
                 else { Button(deletes ? L("Import and Delete", "Importieren und löschen") : L("Import", "Importieren")) { Task { await session.start() } }
                     .buttonStyle(MainButton(height: 36)).keyboardShortcut(deletes ? nil : .defaultAction)
-                    .disabled(preview.problem != nil || preview.paths.isEmpty || session.nothingToDo)
+                    .disabled(preview.problem != nil || preview.paths.isEmpty || session.nothingToDo || session.askingAboutProtected)
                 }
             }
         }
