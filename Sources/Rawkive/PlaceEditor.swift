@@ -25,7 +25,7 @@ struct FolderField: View {
                 Text(path.isEmpty ? L("Not chosen", "Nicht gewählt") : shortPath(path)).foregroundStyle(path.isEmpty ? .secondary : .primary).lineLimit(1).truncationMode(.middle).help(path)
                 Button(L("Choose…", "Auswählen …")) { if let p = chooseFolder(start: path) { path = p } }
             }
-        }
+        }.labeledContentStyle(ButtonRow())
     }
 }
 

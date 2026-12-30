@@ -145,7 +145,7 @@ struct OnboardingView: View {
                         before = SetupAnswers(model.defaultProfile); answers = before
                         go(3)
                     }
-                }
+                }.labeledContentStyle(ButtonRow())
             }
         case 1:
             Section { FolderField(title: L("Folder", "Speicherort"), path: $answers.folder) } footer: {

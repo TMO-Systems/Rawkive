@@ -396,3 +396,14 @@ extension View {
     /// Lists of settings that the design does not draw, in its colors.
     func settingsForm() -> some View { formStyle(.grouped).scrollContentBackground(.hidden).font(.lexend(14)).buttonStyle(SideButton(height: 32)) }
 }
+
+/// A row with a button: the text sits at the middle of the button, not at its top edge.
+struct ButtonRow: LabeledContentStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) { configuration.label }
+            Spacer(minLength: 0)
+            HStack(spacing: 8) { configuration.content }
+        }
+    }
+}

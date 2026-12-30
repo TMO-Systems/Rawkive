@@ -195,7 +195,7 @@ struct SettingsView: View {
                 } label: {
                     Text(L("Quit completely", "Ganz beenden"))
                     Hint(L("Cards are no longer detected then.", "Karten werden dann nicht mehr erkannt."))
-                }
+                }.labeledContentStyle(ButtonRow())
             }
             ConfigSection(sync: model.sync)
             Section(L("Setup", "Einrichtung")) {
@@ -206,7 +206,7 @@ struct SettingsView: View {
                     LabeledContent("." + ext) {
                         Text(category.title)
                         Button { model.settings.customExtensions[ext] = nil } label: { Image(systemName: "minus.circle") }.buttonStyle(.borderless).accessibilityLabel(L("Remove", "Entfernen"))
-                    }
+                    }.labeledContentStyle(ButtonRow())
                 }
                 HStack {
                     TextField(L("Extension", "Endung"), text: $newExtension, prompt: Text("xyz"))

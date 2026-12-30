@@ -72,14 +72,14 @@ struct HelpSection: View {
             } label: {
                 Text(L("Something is wrong?", "Etwas klappt nicht?"))
                 Hint(L("Versions and counts for a report, without names or paths. You see everything before you copy it.", "Versionen und Anzahlen für eine Meldung, ohne Namen und Pfade. Du siehst alles, bevor du es kopierst."))
-            }
+            }.labeledContentStyle(ButtonRow())
             LabeledContent {
                 Button(L("Source Code", "Quellcode")) { NSWorkspace.shared.open(Links.source) }
                 Button(L("License", "Lizenz")) { NSWorkspace.shared.open(Links.license) }
             } label: {
                 Text(L("Free software", "Freie Software"))
                 Hint(L("Copyright © 2026 TMO Systems. GPL-3.0, without any warranty.", "Copyright © 2026 TMO Systems. GPL-3.0, ohne jede Gewährleistung."))
-            }
+            }.labeledContentStyle(ButtonRow())
         }.sheet(isPresented: Binding(get: { report != nil }, set: { if !$0 { report = nil } })) { DiagnosticsView(text: report ?? "") { report = nil } }
     }
 }

@@ -9,6 +9,7 @@ What changes for users. Dates are year-month-day.
 - Backups with the folders of the card now include the small files the camera makes for itself, so the copy is complete. This can be turned off in the template
 - Originals that were protected in the camera stay on the card, together with the files that belong to them. If you want them deleted, too, you can switch that on in a template or for one import. Rawkive then warns before every such import, unless you turn the warning off
 - Macs that share a config file all need this version, older ones no longer read it
+- Text next to a button is centered in the settings and the setup guide
 - The hand-over to Lightroom Classic is gone. Importing the project folder in Lightroom is quicker and offers more. Templates stay, and Rawkive removes its plug-in by itself
 
 ## 0.21.3 (2026-12-28)

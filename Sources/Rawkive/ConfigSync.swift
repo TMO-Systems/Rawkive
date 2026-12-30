@@ -313,7 +313,7 @@ struct ConfigSection: View {
                     case .waiting: Text(L("Waiting for your decision", "Wartet auf deine Entscheidung")).foregroundStyle(Theme.accent)
                     case .failed(let e): Text(e).foregroundStyle(Theme.accent)
                     }
-                }
+                }.labeledContentStyle(ButtonRow())
             }
             HStack {
                 Button(L("Choose a File…", "Datei wählen …")) { sync.open() }
