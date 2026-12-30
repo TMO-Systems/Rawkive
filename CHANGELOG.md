@@ -2,7 +2,7 @@
 
 What changes for users. Dates are year-month-day.
 
-## Unreleased
+## 0.22.0 (2026-12-30)
 
 - Import only a part of a card: certain days, the newest day, today, or only recordings that were protected in the camera. Templates can have a default, and every import can change it
 - Templates can leave a card as it is at the main place, with the same folders and names. Every card gets a folder of its own if you like
